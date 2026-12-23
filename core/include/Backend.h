@@ -1,8 +1,6 @@
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
-#include <span>
+import CommonLib;
 
 constexpr int SCREEN_W { 363 };
 constexpr int SCREEN_H { 272 };
@@ -13,9 +11,9 @@ struct InputState {
 };
 
 struct AudioBufferView {
-	std::span<float> samples; // Interleaved PCM.
-	std::uint32_t sample_rate;
-	std::uint32_t channels;
+	CL::Span<float> samples; // Interleaved PCM.
+	u32 sample_rate;
+	u32 channels;
 };
 
 struct Backend {
@@ -41,9 +39,9 @@ struct Backend {
 
 	/// @brief Present a frame to be rendered.
 	/// @param frame_data RGBA8 framebuffer.
-	virtual void present(uint8_t *frame_data) noexcept = 0;
+	virtual void present(u8 *frame_data) noexcept = 0;
 
 	[[nodiscard]]
 	virtual AudioBufferView acquire_audio_buffer() noexcept = 0;
-	virtual void submit_audio(std::size_t frames) noexcept = 0;
+	virtual void submit_audio(usize frames) noexcept = 0;
 };

@@ -1,6 +1,7 @@
 #include <Application.h>
 
 #include <cstdlib>
+#include <cstring>
 
 void Application::run() noexcept
 {
@@ -8,7 +9,7 @@ void Application::run() noexcept
 		exit(1);
 	}
 
-	uint8_t *fb = new uint8_t[SCREEN_W * SCREEN_H * 4];
+	u8 *fb = new u8[SCREEN_W * SCREEN_H * 4];
 	memset(fb, 0xff, SCREEN_W * SCREEN_H * 4);
 
 	while (m_running) {
@@ -21,4 +22,5 @@ void Application::run() noexcept
 	}
 
 	m_backend->uninit();
+	delete[] fb;
 }

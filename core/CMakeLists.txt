@@ -8,4 +8,5 @@ target_include_directories(core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-target_link_libraries(core cista)
+target_link_libraries(core PUBLIC CommonLib cista)
+set_target_properties(core PROPERTIES CXX_SCAN_FOR_MODULES ON)

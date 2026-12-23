@@ -1,3 +1,6 @@
 [submodule "third_party/cista"]
 	path = third_party/cista
 	url = https://github.com/felixguendling/cista.git
+[submodule "third_party/CommonLib"]
+	path = third_party/CommonLib
+	url = https://github.com/slendidev/CommonLib.git

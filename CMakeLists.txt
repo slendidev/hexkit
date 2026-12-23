@@ -2,8 +2,10 @@ cmake_minimum_required(VERSION 4.5.0)
 
 project(hexkit LANGUAGES CXX C ASM)
 
-set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_compile_options($<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:-Wno-unused-command-line-argument>)
 
 set(PLATFORM "SDL" CACHE STRING "Select a platform")
 
@@ -16,7 +18,8 @@ if(NOT PLATFORM IN_LIST _platforms)
 endif()
 
 add_subdirectory(third_party/cista)
+add_subdirectory(third_party/CommonLib)
+set_target_properties(CommonLib PROPERTIES CXX_STANDARD ${CMAKE_CXX_STANDARD} CXX_EXTENSIONS ON)
 
 add_subdirectory(core)
 add_subdirectory(platform/${PLATFORM})
-

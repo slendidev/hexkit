@@ -1,5 +1,4 @@
 #include <SDL3/SDL_keycode.h>
-#include <algorithm>
 #include <cstring>
 
 #include <SDL3/SDL.h>
@@ -93,7 +92,7 @@ struct SDLBackend final : Backend {
 				case SDLK_F11:
 				case SDLK_F:
 					if (!event.key.down) {
-						uint32_t flags = SDL_GetWindowFlags(m_window);
+						auto flags = SDL_GetWindowFlags(m_window);
 						if (flags & SDL_WINDOW_FULLSCREEN)
 							SDL_SetWindowFullscreen(m_window, false);
 						else
@@ -159,7 +158,7 @@ struct SDLBackend final : Backend {
 		return m_input_state;
 	}
 
-	virtual void present(uint8_t *frame_data) noexcept override
+	virtual void present(u8 *frame_data) noexcept override
 	{
 		if (!SDL_UpdateTexture(m_main_tex, nullptr, frame_data, 4 * SCREEN_W)) {
 			SDL_Log("Texture update: %s", SDL_GetError());
@@ -169,7 +168,9 @@ struct SDLBackend final : Backend {
 		int w, h;
 		SDL_GetCurrentRenderOutputSize(m_renderer, &w, &h);
 
-		float scale = std::min((float)w / SCREEN_W, (float)h / SCREEN_H);
+		float const scale_x = (float)w / SCREEN_W;
+		float const scale_y = (float)h / SCREEN_H;
+		float scale = scale_x < scale_y ? scale_x : scale_y;
 
 		SDL_FRect src {
 			.x = 0,
@@ -197,7 +198,7 @@ struct SDLBackend final : Backend {
 		return { };
 	}
 
-	virtual void submit_audio(std::size_t frames) noexcept override { }
+	virtual void submit_audio(usize frames) noexcept override { }
 
 private:
 	bool m_should_close { };
@@ -210,4 +211,4 @@ private:
 	int m_scale { 1 };
 };
 
-int main() { Application { std::make_unique<SDLBackend>() }.run(); }
+int main() { Application { CL::Box<SDLBackend>::adopt(new SDLBackend) }.run(); }

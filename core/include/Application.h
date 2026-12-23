@@ -2,13 +2,12 @@
 
 #include "Backend.h"
 
-#include <memory>
-#include <utility>
+import CommonLib;
 
 /// Main application state.
 struct Application {
-	Application(std::unique_ptr<Backend> backend)
-	    : m_backend { std::move(backend) }
+	Application(CL::Box<Backend> backend)
+	    : m_backend { CL::move(backend) }
 	{
 	}
 
@@ -22,5 +21,5 @@ struct Application {
 
 private:
 	bool m_running { true };
-	std::unique_ptr<Backend> m_backend;
+	CL::Box<Backend> m_backend;
 };
