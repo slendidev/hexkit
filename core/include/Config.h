@@ -1,13 +1,20 @@
 #pragma once
 
-#include <map>
-#include <string>
+#include <print>
 
 import CommonLib;
 
 struct RGB {
 	u8 r, g, b;
 
+	static RGB from_u32(u32 rgb)
+	{
+		return RGB {
+			static_cast<u8>(rgb >> 24),
+			static_cast<u8>(rgb >> 16),
+			static_cast<u8>(rgb >> 8),
+		};
+	}
 	u32 as_rgba() { return u32(r) << 24 | u32(g) << 16 | u32(b) << 8 | 0xff; }
 
 	static const RGB White;
@@ -21,8 +28,8 @@ struct ConfigValue {
 };
 
 struct ConfigStore {
-	void register_color(std::string const k, std::string const label,
-	    RGB const def = RGB::White)
+	void register_color(
+	    CL::String const k, CL::String const label, RGB const def = RGB::White)
 	{
 		m_store.insert_or_replace(
 		    CL::String(CL::StringView(k.data(), k.size())),
@@ -31,10 +38,10 @@ struct ConfigStore {
 		        .min = 0,
 		        .max = 0xffffff,
 		    });
-		m_labels[k] = label;
+		m_labels.insert_or_replace(k, label);
 	}
 
-	void register_byte(std::string const k, std::string const label,
+	void register_byte(CL::String const k, CL::String const label,
 	    u8 const def = 0, u8 const min = 0, u8 const max = 255)
 	{
 		m_store.insert_or_replace(
@@ -44,15 +51,15 @@ struct ConfigStore {
 		        .min = min,
 		        .max = max,
 		    });
-		m_labels[k] = label;
+		m_labels.insert_or_replace(k, label);
 	}
 
-	void register_label(std::string const k, std::string const label)
+	void register_label(CL::String const k, CL::String const label)
 	{
-		m_labels[k] = label;
+		m_labels.insert_or_replace(k, label);
 	}
 
-	CL::Option<u8> get_byte(std::string const k) const
+	CL::Option<u8> get_byte(CL::String const k) const
 	{
 		auto value
 		    = m_store.get(CL::String(CL::StringView(k.data(), k.size())));
@@ -61,7 +68,7 @@ struct ConfigStore {
 		return *value->value.get<u8>();
 	}
 
-	CL::Option<RGB> get_color(std::string const k) const
+	CL::Option<RGB> get_color(CL::String const k) const
 	{
 		auto value
 		    = m_store.get(CL::String(CL::StringView(k.data(), k.size())));
@@ -70,7 +77,7 @@ struct ConfigStore {
 		return *value->value.get<RGB>();
 	}
 
-	CL::Option<CL::Pair<u32, u32>> get_min_max(std::string const k) const
+	CL::Option<CL::Pair<u32, u32>> get_min_max(CL::String const k) const
 	{
 		auto value
 		    = m_store.get(CL::String(CL::StringView(k.data(), k.size())));
@@ -79,16 +86,21 @@ struct ConfigStore {
 		return CL::Pair<u32, u32> { value->min, value->max };
 	}
 
-	CL::String get_label(CL::String const k) const
+	CL::String const &get_label(CL::String const k) const
 	{
-		if (!m_labels.contains(k))
-			return k;
-		return m_labels.at(k);
+		return m_labels.get(k).unwrap_or("");
 	}
 
-	std::map<std::string, std::string> const &get_labels() const
+	CL::TreeMap<CL::String, CL::String> const &get_labels() const
 	{
 		return m_labels;
+	}
+
+	void dump()
+	{
+		for (auto const &[k, v] : m_labels.iter()) {
+			CL::println("{} – {}", k, v);
+		}
 	}
 
 private:

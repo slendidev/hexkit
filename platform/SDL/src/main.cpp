@@ -1,3 +1,5 @@
+import CommonLib;
+
 #include <SDL3/SDL_keycode.h>
 #include <cstring>
 
@@ -211,4 +213,4 @@ private:
 	int m_scale { 1 };
 };
 
-int main() { Application { CL::Box<SDLBackend>::adopt(new SDLBackend) }.run(); }
+int main() { Application { CL::Box<SDLBackend>() }.run(); }

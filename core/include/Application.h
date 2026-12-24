@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Backend.h"
-
 import CommonLib;
+
+#include "Backend.h"
 
 /// Main application state.
 struct Application {
