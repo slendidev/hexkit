@@ -1,35 +1,15 @@
 #pragma once
 
-#include <print>
-
 import CommonLib;
 
-struct RGB {
-	u8 r, g, b;
-
-	static RGB from_u32(u32 rgb)
-	{
-		return RGB {
-			static_cast<u8>(rgb >> 24),
-			static_cast<u8>(rgb >> 16),
-			static_cast<u8>(rgb >> 8),
-		};
-	}
-	u32 as_rgba() { return u32(r) << 24 | u32(g) << 16 | u32(b) << 8 | 0xff; }
-
-	static const RGB White;
-};
-
-inline constexpr RGB RGB::White { 0xff, 0xff, 0xff };
-
 struct ConfigValue {
-	CL::Variant<u8, RGB> value;
+	CL::Variant<u8, CL::Color<>> value;
 	u32 min { 0 }, max { 255 };
 };
 
 struct ConfigStore {
-	void register_color(
-	    CL::String const k, CL::String const label, RGB const def = RGB::White)
+	void register_color(CL::String const k, CL::String const label,
+	    CL::Color<> const def = CL::Color<>::white())
 	{
 		m_store.insert_or_replace(
 		    CL::String(CL::StringView(k.data(), k.size())),
@@ -68,13 +48,13 @@ struct ConfigStore {
 		return *value->value.get<u8>();
 	}
 
-	CL::Option<RGB> get_color(CL::String const k) const
+	CL::Option<CL::Color<>> get_color(CL::String const k) const
 	{
 		auto value
 		    = m_store.get(CL::String(CL::StringView(k.data(), k.size())));
 		if (!value)
 			return { };
-		return *value->value.get<RGB>();
+		return *value->value.get<CL::Color<>>();
 	}
 
 	CL::Option<CL::Pair<u32, u32>> get_min_max(CL::String const k) const

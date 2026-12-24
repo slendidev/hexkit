@@ -15,15 +15,15 @@ void Application::run() noexcept
 	ConfigStore store;
 
 	store.register_color("core/interface/primary_accent",
-	    "Primary accent color", RGB::from_u32(0x662f2fff));
+	    "Primary accent color", CL::Color(0x662f2fffu));
 	store.register_color("core/interface/foreground", "Foreground color",
-	    RGB::from_u32(0xffffffff));
+	    CL::Color(0xffffffffu));
 	store.register_byte(
 	    "core/audio/master_volume", "Master volume", 100, 0, 100);
 	store.register_color("core/interface/background", "Background color",
-	    RGB::from_u32(0x222222ff));
+	    CL::Color(0x222222ffu));
 	store.register_color("core/interface/secondary_accent",
-	    "Secondary accent color", RGB::from_u32(0x442222ff));
+	    "Secondary accent color", CL::Color(0x442222ffu));
 
 	store.dump();
 
