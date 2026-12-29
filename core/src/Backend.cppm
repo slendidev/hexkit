@@ -1,9 +1,11 @@
-#pragma once
+export module HexKit:Backend;
 
 import CommonLib;
 
-constexpr int SCREEN_W { 363 };
-constexpr int SCREEN_H { 272 };
+export namespace HexKit {
+
+inline constexpr int SCREEN_W { 363 };
+inline constexpr int SCREEN_H { 272 };
 
 struct InputState {
 	bool up { }, down { }, left { }, right { };
@@ -45,3 +47,5 @@ struct Backend {
 	virtual AudioBufferView acquire_audio_buffer() noexcept = 0;
 	virtual void submit_audio(usize frames) noexcept = 0;
 };
+
+} // namespace HexKit

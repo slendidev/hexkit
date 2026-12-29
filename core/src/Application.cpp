@@ -1,10 +1,13 @@
+module;
+
 #include <cstdlib>
 #include <cstring>
 
+module HexKit;
+
 import CommonLib;
 
-#include <Application.h>
-#include <Config.h>
+namespace HexKit {
 
 void Application::run() noexcept
 {
@@ -42,3 +45,5 @@ void Application::run() noexcept
 	m_backend->uninit();
 	delete[] fb;
 }
+
+} // namespace HexKit

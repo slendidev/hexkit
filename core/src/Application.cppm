@@ -1,8 +1,9 @@
-#pragma once
+export module HexKit:Application;
 
 import CommonLib;
+import :Backend;
 
-#include "Backend.h"
+export namespace HexKit {
 
 /// Main application state.
 struct Application {
@@ -23,3 +24,5 @@ private:
 	bool m_running { true };
 	CL::Box<Backend> m_backend;
 };
+
+} // namespace HexKit

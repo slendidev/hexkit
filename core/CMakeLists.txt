@@ -1,11 +1,12 @@
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
-)
+add_library(core STATIC src/Application.cpp)
 
-add_library(core STATIC ${SOURCES})
-
-target_include_directories(core PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+target_sources(core PUBLIC
+    FILE_SET CXX_MODULES FILES
+        src/HexKit.cppm
+        src/Application.cppm
+        src/Backend.cppm
+        src/Config.cppm
+        src/Font.cppm
 )
 
 target_link_libraries(core PUBLIC CommonLib cista)

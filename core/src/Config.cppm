@@ -1,6 +1,8 @@
-#pragma once
+export module HexKit:Config;
 
 import CommonLib;
+
+export namespace HexKit {
 
 struct ConfigValue {
 	CL::Variant<u8, CL::Color<>> value;
@@ -87,3 +89,5 @@ private:
 	CL::HashMap<CL::String, ConfigValue> m_store;
 	CL::TreeMap<CL::String, CL::String> m_labels;
 };
+
+} // namespace HexKit
