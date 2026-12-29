@@ -80,16 +80,24 @@ struct SDLBackend final : Backend {
 					m_input_state.right = event.key.down;
 					break;
 				case SDLK_SPACE:
-					m_input_state.start = event.key.down;
+				case SDLK_C:
+					m_input_state.play = event.key.down;
 					break;
 				case SDLK_RETURN:
-					m_input_state.select = event.key.down;
+				case SDLK_V:
+					m_input_state.enter = event.key.down;
 					break;
 				case SDLK_Z:
-					m_input_state.a = event.key.down;
+				case SDLK_LSHIFT:
+				case SDLK_RSHIFT:
+					m_input_state.mod = event.key.down;
 					break;
 				case SDLK_X:
-					m_input_state.b = event.key.down;
+				case SDLK_LCTRL:
+				case SDLK_RCTRL:
+				case SDLK_LALT:
+				case SDLK_RALT:
+					m_input_state.alt = event.key.down;
 					break;
 				case SDLK_F11:
 				case SDLK_F:
@@ -138,10 +146,18 @@ struct SDLBackend final : Backend {
 					m_input_state.right = event.gbutton.down;
 					break;
 				case SDL_GAMEPAD_BUTTON_SOUTH:
-					m_input_state.a = event.gbutton.down;
+					m_input_state.enter = event.gbutton.down;
 					break;
 				case SDL_GAMEPAD_BUTTON_EAST:
-					m_input_state.b = event.gbutton.down;
+					m_input_state.play = event.gbutton.down;
+					break;
+				case SDL_GAMEPAD_BUTTON_WEST:
+				case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+					m_input_state.mod = event.gbutton.down;
+					break;
+				case SDL_GAMEPAD_BUTTON_NORTH:
+				case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+					m_input_state.alt = event.gbutton.down;
 					break;
 				}
 			}

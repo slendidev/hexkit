@@ -7,7 +7,7 @@ constexpr int SCREEN_H { 272 };
 
 struct InputState {
 	bool up { }, down { }, left { }, right { };
-	bool a { }, b { }, start { }, select { };
+	bool alt { }, enter { }, mod { }, play { };
 };
 
 struct AudioBufferView {
