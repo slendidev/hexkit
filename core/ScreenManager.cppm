@@ -42,8 +42,9 @@ public:
 		    {
 		        &destination,
 		        [&from, &to, provider](AppData const &data) {
-			        auto arg { (static_cast<From const &>(from).*provider)(
-				        data) };
+			        auto arg {
+				        (static_cast<From const &>(from).*provider)(data),
+			        };
 			        if (arg.is_none())
 				        return false;
 
@@ -253,15 +254,17 @@ private:
 			for (unsigned direction { }; direction < transitions.size();
 			    ++direction) {
 				auto const step { static_cast<Direction>(direction) };
-				auto const *edge { transition_for(
-					*current.entry, step, parent) };
+				auto const *edge {
+					transition_for(*current.entry, step, parent),
+				};
 				if (!edge
 				    || (edge->enter && contains(m_history, edge->destination)))
 					continue;
 
-				auto const next { edge->enter
-					    ? current.step(edge->destination, step)
-					    : *parent };
+				auto const next {
+					edge->enter ? current.step(edge->destination, step)
+					            : *parent,
+				};
 				if (!contains(layout, next.entry))
 					layout.push(next);
 			}

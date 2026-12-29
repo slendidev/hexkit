@@ -11,6 +11,7 @@ inline constexpr char foreground[] { "core/interface/foreground" };
 inline constexpr char muted_foreground[] { "core/interface/muted_foreground" };
 inline constexpr char selection_foreground[] { "core/interface/selection_foreground" };
 inline constexpr char primary_accent[] { "core/interface/primary_accent" };
+inline constexpr char secondary_accent[] { "core/interface/secondary_accent" };
 
 }
 

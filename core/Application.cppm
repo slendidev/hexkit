@@ -35,8 +35,8 @@ struct Application {
 		    "Selected minimap letter color", CL::Color(0xffa0a0ffu));
 		m_config.register_color(InterfaceConfig::primary_accent,
 		    "Primary accent color", CL::Color(0xff6666ffu));
-		m_config.register_color("core/interface/secondary_accent",
-		    "Secondary accent color", CL::Color(0x442222ffu));
+		m_config.register_color(InterfaceConfig::secondary_accent,
+		    "Secondary accent color", CL::Color(0x7e9ab8ffu));
 		m_config.register_byte(
 		    "core/audio/master_volume", "Master volume", 100, 0, 100);
 
@@ -93,7 +93,7 @@ struct Application {
 			step.note = 60;
 			step.velocity = 0x66;
 			step.instrument = InstrumentId { 0x02 };
-			step.effects[0] = Effect { "VOL", 0x04 };
+			step.effects[0] = Effect { 0x00, 0x04 };
 
 			auto &step2 { m_data.phrases[id][1] };
 			step2.note = 62;
@@ -133,7 +133,7 @@ struct Application {
 			    m_config.get_color(InterfaceConfig::foreground).unwrap());
 			m_screens.draw_minimap(m_renderer, font, { 320, 32 },
 			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
-			    m_config.get_color(InterfaceConfig::selection_foreground)
+			    m_config.get_color(InterfaceConfig::primary_accent)
 			        .unwrap());
 
 			m_screens.draw_keyboard(m_renderer, m_data, { 318, 32 },

@@ -4,45 +4,47 @@ import CommonLib;
 
 export namespace HexKit {
 
+inline constexpr u8 empty_value { 0xff };
+
 struct ChainId {
-	u8 value { };
+	u8 value { empty_value };
 };
 struct PhraseId {
-	u8 value { };
+	u8 value { empty_value };
 };
 
 struct InstrumentId {
-	u8 value { };
+	u8 value { empty_value };
 };
 struct TableId {
-	u8 value { };
+	u8 value { empty_value };
 };
 
 struct Effect {
-	CL::FixedString<3> name { };
+	u8 id { empty_value };
 	u8 parameter { };
 };
 
 struct ChainStep {
-	CL::Option<PhraseId> phrase;
+	PhraseId phrase;
 	u8 transpose { };
 };
 
 struct PatternStep {
-	CL::Option<u8> note;
-	CL::Option<u8> velocity;
-	CL::Array<CL::Option<Effect>, 3> effects { };
+	u8 note { empty_value };
+	u8 velocity { empty_value };
+	CL::Array<Effect, 3> effects { };
 };
 
 struct PhraseStep : PatternStep {
-	CL::Option<InstrumentId> instrument;
+	InstrumentId instrument;
 };
 
 struct Instrument {
-	CL::Option<TableId> table;
+	TableId table;
 	u8 volume { 0xff };
 	u8 pan { 0x80 };
-	CL::Array<CL::Option<u8>, 4> modulation { };
+	CL::Array<u8, 4> modulation { empty_value, empty_value, empty_value, empty_value };
 };
 
 struct AppData {
@@ -54,12 +56,14 @@ struct AppData {
 	using Phrase = CL::Array<PhraseStep, pattern_rows>;
 	using Table = CL::Array<PatternStep, pattern_rows>;
 
-	CL::Array<CL::Array<CL::Option<ChainId>, tracks>, song_rows> song { };
+	CL::Array<CL::Array<ChainId, tracks>, song_rows> song { };
 	CL::Array<Chain, 256> chains { };
 	CL::Array<Phrase, 256> phrases { };
 	CL::Array<Table, 256> tables { };
 	CL::Array<Instrument, 256> instruments { };
-	CL::Array<CL::Option<u8>, pattern_rows> groove { 6, 6 };
+	CL::Array<u8, pattern_rows> groove { 6, 6, empty_value, empty_value,
+		empty_value, empty_value, empty_value, empty_value, empty_value, empty_value,
+		empty_value, empty_value, empty_value, empty_value, empty_value, empty_value };
 	CL::Array<u8, 12> scale_offsets { };
 	CL::Array<u8, tracks> track_volumes {
 		0xff,
