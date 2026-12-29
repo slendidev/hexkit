@@ -1,3 +1,7 @@
+module;
+
+#include <chrono>
+
 export module HexKit:Renderer;
 
 import CommonLib;
@@ -8,6 +12,10 @@ import :Font;
 
 export namespace HexKit {
 
+struct Rect {
+	smath::Vec2 pos { }, size { };
+};
+
 /// @brief Renderer interface. This handles 2D graphics rendering as well as
 /// framebuffer swapping.
 struct Renderer {
@@ -17,9 +25,26 @@ struct Renderer {
 	[[nodiscard]]
 	auto swap() noexcept -> Framebuffer &
 	{
+		auto const now { Clock::now() };
+
+		m_dt = std::chrono::duration<float>(now - m_last_swap).count();
+		m_last_swap = now;
+
 		auto &ret { work_fb() };
 		m_current = (m_current + 1) % 2;
 		return ret;
+	}
+
+	[[nodiscard]]
+	auto dt() const noexcept -> float
+	{
+		return m_dt;
+	}
+
+	[[nodiscard]]
+	auto fps() const noexcept -> float
+	{
+		return m_dt > 0.f ? 1.f / m_dt : 0.f;
 	}
 
 	/// @brief Clear the framebuffer with a color.
@@ -200,8 +225,16 @@ struct Renderer {
 		};
 	}
 
+	constexpr auto width() const -> int const { return SCREEN_W; }
+	constexpr auto height() const -> int const { return SCREEN_W; }
+
 private:
+	using Clock = std::chrono::steady_clock;
+
 	auto work_fb() noexcept -> Framebuffer & { return m_fbs[m_current]; }
+
+	Clock::time_point m_last_swap { Clock::now() };
+	float m_dt { 0.f };
 
 	uint m_current { 0 };
 	CL::Array<Framebuffer, 2> m_fbs { };

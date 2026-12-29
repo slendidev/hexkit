@@ -1,0 +1,293 @@
+export module HexKit:ScreenManager;
+
+import CommonLib;
+import smath;
+
+import :AppData;
+import :Backend;
+import :Font;
+import :InputManager;
+import :Renderer;
+import :Screen;
+
+export namespace HexKit {
+
+class ScreenManager {
+public:
+	template<typename Page>
+	requires CL::IsConvertibleV<Page *, Screen *> auto add_screen() -> Page &
+	{
+		CL::Box<Page> page;
+		auto &result { *page };
+		m_screens.emplace(
+		    CL::Box<Entry> { CL::Box<Screen> { CL::move(page) } });
+		if (!m_active.entry)
+			m_active = { m_screens.last().get() };
+
+		return result;
+	}
+
+	template<typename From, typename To>
+	void add_transition(From &from, Direction direction, To &to, auto provider)
+	requires requires(AppData const &data, typename To::EnterArg arg) {
+		{
+			(static_cast<From const &>(from).*provider)(data)
+		} -> CL::SameAs<CL::Option<typename To::EnterArg>>;
+		to.enter(arg);
+	}
+	{
+		auto &source { entry_for(from) };
+		auto &destination { entry_for(to) };
+		add_edge(source, direction,
+		    {
+		        &destination,
+		        [&from, &to, provider](AppData const &data) {
+			        auto arg { (static_cast<From const &>(from).*provider)(
+				        data) };
+			        if (arg.is_none())
+				        return false;
+
+			        from.leave();
+			        to.enter(*arg);
+			        return true;
+		        },
+		    });
+	}
+
+	void add_transition(Screen &from, Direction direction, Screen &to)
+	{
+		add_edge(entry_for(from), direction,
+		    {
+		        &entry_for(to),
+		        [&from](AppData const &) {
+			        from.leave();
+			        return true;
+		        },
+		    });
+	}
+
+	void add_return_transition(Screen &from, Direction direction, Screen &to)
+	{
+		add_edge(entry_for(from), direction, { &entry_for(to), { } });
+	}
+
+	void tick(ScreenContext &ctx)
+	{
+		if (!m_active.entry)
+			return;
+
+		if (ctx.input.held(&InputState::mod)) {
+			static constexpr CL::Array<bool InputState::*, 4> buttons {
+				&InputState::up,
+				&InputState::down,
+				&InputState::left,
+				&InputState::right,
+			};
+			for (unsigned i { }; i < buttons.size(); ++i) {
+				if (ctx.input.pressed(buttons[i])) {
+					move(static_cast<Direction>(i), ctx.data);
+					break;
+				}
+			}
+		}
+
+		m_active.entry->screen->tick(ctx);
+	}
+
+	void draw_title(Renderer &renderer, Font const &font, smath::Vec2 origin,
+	    CL::Color<> text_color) const
+	{
+		if (!m_active.entry)
+			return;
+
+		auto const &screen { *m_active.entry->screen };
+		auto const title { screen.name() };
+		renderer.draw_string(text_color, font, title, origin);
+
+		if (auto const id { screen.identifier() }; id.is_some()) {
+			static constexpr char digits[] { "0123456789ABCDEF" };
+			char const label[] { digits[*id >> 4], digits[*id & 0xf] };
+			float const x { origin.x() + renderer.measure_string(title).x()
+				+ 8 };
+			renderer.draw_string(text_color, font,
+			    CL::StringView(label, sizeof(label)), { x, origin.y() });
+		}
+	}
+
+	void draw_minimap(Renderer &renderer, Font const &font, smath::Vec2 origin,
+	    CL::Color<> text_color, CL::Color<> selection_color) const
+	{
+		auto const layout { minimap_layout() };
+		for (auto const &frame : layout.iter()) {
+			auto const &screen { *frame.entry->screen };
+			renderer.draw_glyph(
+			    frame.entry == m_active.entry ? selection_color : text_color,
+			    font, static_cast<unsigned char>(screen.shorthand()),
+			    { origin.x() + 8.f * frame.column,
+			        origin.y() + 8.f * frame.row });
+		}
+	}
+
+private:
+	struct Entry;
+
+	struct Transition {
+		Entry *destination;
+		CL::Function<bool(AppData const &) const> enter;
+	};
+
+	struct Entry {
+		explicit Entry(CL::Box<Screen> page)
+		    : screen { CL::move(page) }
+		{
+		}
+
+		CL::Box<Screen> screen;
+		CL::Array<CL::ArrayList<Transition>, 4> transitions;
+	};
+
+	struct Frame {
+		Entry *entry;
+		int column { };
+		int row { };
+
+		auto step(Entry *destination, Direction direction) const -> Frame
+		{
+			switch (direction) {
+			case Direction::Up:
+				return { destination, column, row - 1 };
+			case Direction::Down:
+				return { destination, column, row + 1 };
+			case Direction::Left:
+				return { destination, column - 1, row };
+			case Direction::Right:
+				return { destination, column + 1, row };
+			}
+			return { destination, column, row };
+		}
+	};
+
+	static auto transition_for(Entry const &source, Direction direction,
+	    Frame const *parent) -> Transition const *
+	{
+		auto const &edges {
+			source.transitions[static_cast<unsigned>(direction)]
+		};
+		Transition const *forward { };
+		for (auto const &edge : edges.iter()) {
+			if (!edge.enter && parent && edge.destination == parent->entry)
+				return &edge;
+			if (edge.enter)
+				forward = &edge;
+		}
+		return forward;
+	}
+
+	auto return_frame(Entry const *source) const -> Frame const *
+	{
+		if (source == m_active.entry)
+			return m_history.is_empty() ? nullptr : &m_history.last();
+
+		for (usize i { 1 }; i < m_history.size(); ++i) {
+			if (m_history[i].entry == source)
+				return &m_history[i - 1];
+		}
+		return nullptr;
+	}
+
+	auto minimap_layout() const -> CL::ArrayList<Frame>
+	{
+		if (!m_active.entry)
+			return { };
+
+		// Traverse outwards from the active page so shared pages appear on the
+		// nearest route. Return edges follow the real navigation history.
+		CL::ArrayList<Frame> layout { m_active };
+		for (usize i { }; i < layout.size(); ++i) {
+			auto const current { layout[i] };
+			auto const *parent { return_frame(current.entry) };
+			auto const &transitions { current.entry->transitions };
+			for (unsigned direction { }; direction < transitions.size();
+			    ++direction) {
+				auto const step { static_cast<Direction>(direction) };
+				auto const *edge { transition_for(
+					*current.entry, step, parent) };
+				if (!edge
+				    || (edge->enter && contains(m_history, edge->destination)))
+					continue;
+
+				auto const next { edge->enter
+					    ? current.step(edge->destination, step)
+					    : *parent };
+				if (!contains(layout, next.entry))
+					layout.push(next);
+			}
+		}
+
+		return layout;
+	}
+
+	auto entry_for(Screen const &screen) -> Entry &
+	{
+		for (auto &entry : m_screens.iter()) {
+			if (entry->screen.get() == &screen)
+				return *entry;
+		}
+		CL::panic("Screen is not registered with this manager");
+	}
+
+	static void add_edge(Entry &source, Direction direction, Transition edge)
+	{
+		auto &edges { source.transitions[static_cast<unsigned>(direction)] };
+		for (auto const &existing : edges.iter()) {
+			if (existing.enter && edge.enter)
+				CL::panic("Direction already has an outgoing transition");
+			if (!existing.enter && !edge.enter
+			    && existing.destination == edge.destination)
+				CL::panic("Return transition already registered");
+		}
+		edges.push(CL::move(edge));
+	}
+
+	static auto contains(CL::ArrayList<Frame> const &frames, Entry const *entry)
+	    -> bool
+	{
+		for (auto const &frame : frames.iter()) {
+			if (frame.entry == entry)
+				return true;
+		}
+		return false;
+	}
+
+	void move(Direction direction, AppData const &data)
+	{
+		auto const *parent { return_frame(m_active.entry) };
+		auto const *edge { transition_for(*m_active.entry, direction, parent) };
+		if (!edge)
+			return;
+
+		if (!edge->enter) {
+			m_active.entry->screen->leave();
+			m_active = *parent;
+			m_history.pop();
+			return;
+		}
+
+		// Entering an ancestor would overwrite its saved cursor.
+		if (edge->destination == m_active.entry
+		    || contains(m_history, edge->destination))
+			return;
+
+		m_history.push(m_active);
+		if (edge->enter(data))
+			m_active = m_active.step(edge->destination, direction);
+		else
+			m_history.pop();
+	}
+
+	CL::ArrayList<CL::Box<Entry>> m_screens;
+	CL::ArrayList<Frame> m_history;
+	Frame m_active { };
+};
+
+}

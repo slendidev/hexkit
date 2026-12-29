@@ -19,8 +19,9 @@ struct SDLBackend final : Backend {
 			return false;
 		}
 
-		if (!SDL_CreateWindowAndRenderer("hexkit", SCREEN_W, SCREEN_H,
-		        SDL_WINDOW_RESIZABLE, &m_window, &m_renderer)) {
+		if (!SDL_CreateWindowAndRenderer("hexkit", SCREEN_W * m_scale,
+		        SCREEN_H * m_scale, SDL_WINDOW_RESIZABLE, &m_window,
+		        &m_renderer)) {
 			SDL_Log("Window creation: %s", SDL_GetError());
 			SDL_Quit();
 			return false;
@@ -226,7 +227,7 @@ private:
 	SDL_Renderer *m_renderer { nullptr };
 	SDL_Texture *m_main_tex { nullptr };
 
-	int m_scale { 1 };
+	int m_scale { 2 };
 };
 
 } // namespace

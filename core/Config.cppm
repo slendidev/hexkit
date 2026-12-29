@@ -4,6 +4,16 @@ import CommonLib;
 
 export namespace HexKit {
 
+namespace InterfaceConfig {
+
+inline constexpr char background[] { "core/interface/background" };
+inline constexpr char foreground[] { "core/interface/foreground" };
+inline constexpr char muted_foreground[] { "core/interface/muted_foreground" };
+inline constexpr char selection_foreground[] { "core/interface/selection_foreground" };
+inline constexpr char primary_accent[] { "core/interface/primary_accent" };
+
+}
+
 struct ConfigValue {
 	CL::Variant<u8, CL::Color<>> value;
 	u32 min { 0 }, max { 255 };
@@ -50,10 +60,9 @@ struct ConfigStore {
 		return *value->value.get<u8>();
 	}
 
-	CL::Option<CL::Color<>> get_color(CL::String const k) const
+	CL::Option<CL::Color<>> get_color(CL::String const &k) const
 	{
-		auto value
-		    = m_store.get(CL::String(CL::StringView(k.data(), k.size())));
+		auto value { m_store.get(k) };
 		if (!value)
 			return { };
 		return *value->value.get<CL::Color<>>();

@@ -7,6 +7,11 @@ target_sources(core PUBLIC
         Config.cppm
         Font.cppm
         Renderer.cppm
+        AppData.cppm
+        InputManager.cppm
+        Screen.cppm
+        ScreenManager.cppm
+        TrackerScreens.cppm
         Application.cppm
 )
 
