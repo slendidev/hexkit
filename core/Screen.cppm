@@ -23,9 +23,13 @@ struct Screen {
 
 	virtual void leave() noexcept { }
 	virtual void tick(ScreenContext &) { }
+	virtual auto selected_note(AppData const &) const -> CL::Option<u8>
+	{
+		return { };
+	}
 
 	virtual auto name() const -> CL::StringView = 0;
-	virtual auto identifier() const -> CL::Option<u8> { return {}; }
+	virtual auto identifier() const -> CL::Option<u8> { return { }; }
 	virtual auto shorthand() const -> char = 0;
 };
 

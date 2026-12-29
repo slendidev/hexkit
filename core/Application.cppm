@@ -26,7 +26,7 @@ struct Application {
 	    : m_backend { CL::move(backend) }
 	{
 		m_config.register_color(InterfaceConfig::background, "Background color",
-		    CL::Color(0x222222ffu));
+		    CL::Color(0x000000ffu));
 		m_config.register_color(InterfaceConfig::foreground, "Foreground color",
 		    CL::Color(0xffffffffu));
 		m_config.register_color(InterfaceConfig::muted_foreground,
@@ -34,7 +34,7 @@ struct Application {
 		m_config.register_color(InterfaceConfig::selection_foreground,
 		    "Selected minimap letter color", CL::Color(0xffa0a0ffu));
 		m_config.register_color(InterfaceConfig::primary_accent,
-		    "Primary accent color", CL::Color(0x662f2fffu));
+		    "Primary accent color", CL::Color(0xff6666ffu));
 		m_config.register_color("core/interface/secondary_accent",
 		    "Secondary accent color", CL::Color(0x442222ffu));
 		m_config.register_byte(
@@ -135,6 +135,11 @@ struct Application {
 			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
 			    m_config.get_color(InterfaceConfig::selection_foreground)
 			        .unwrap());
+
+			m_screens.draw_keyboard(m_renderer, m_data, { 318, 32 },
+			    m_config.get_color(InterfaceConfig::foreground).unwrap(),
+			    m_config.get_color(InterfaceConfig::background).unwrap(),
+			    m_config.get_color(InterfaceConfig::primary_accent).unwrap());
 
 			auto const &fb { m_renderer.swap().data() };
 			m_backend->present(reinterpret_cast<u8 *>(fb));

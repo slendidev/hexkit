@@ -76,7 +76,8 @@ public:
 		if (!m_active.entry)
 			return;
 
-		if (ctx.input.held(&InputState::mod)) {
+		if (ctx.input.held(&InputState::mod)
+		    && !ctx.input.held(&InputState::enter)) {
 			static constexpr CL::Array<bool InputState::*, 4> buttons {
 				&InputState::up,
 				&InputState::down,
@@ -125,6 +126,48 @@ public:
 			    font, static_cast<unsigned char>(screen.shorthand()),
 			    { origin.x() + 8.f * frame.column,
 			        origin.y() + 8.f * frame.row });
+		}
+	}
+
+	void draw_keyboard(Renderer &renderer, AppData const &data,
+	    smath::Vec2 minimap_origin, CL::Color<> foreground,
+	    CL::Color<> background, CL::Color<> accent) const
+	{
+		if (!m_active.entry)
+			return;
+		auto const note { m_active.entry->screen->selected_note(data) };
+		int const base { note.is_some() && *note <= 127 ? (*note / 12) * 12
+			                                            : 60 };
+		static constexpr int white_notes[] { 0, 2, 4, 5, 7, 9, 11 };
+		static constexpr int black_notes[] { 1, 3, 6, 8, 10 };
+		static constexpr int black_positions[] { 3, 8, 18, 23, 28 };
+		int last_row { 0 };
+		for (auto const &frame : minimap_layout().iter()) {
+			if (frame.row > last_row)
+				last_row = frame.row;
+		}
+		smath::Vec2 const keys { minimap_origin.x(),
+			minimap_origin.y() + static_cast<float>(last_row * 8 + 16) };
+
+		for (int i { }; i < 7; ++i) {
+			bool const selected { note.is_some()
+				&& *note == base + white_notes[i] };
+			smath::Vec2 const pos { keys.x() + static_cast<float>(i * 5),
+				keys.y() };
+			smath::Vec2 const size { i == 6 ? 5.f : 6.f, 14 };
+			if (selected)
+				renderer.draw_rectangle(accent, pos, size);
+			renderer.draw_rectangle_outline(foreground, pos, size);
+		}
+		for (int i { }; i < 5; ++i) {
+			bool const selected { note.is_some()
+				&& *note == base + black_notes[i] };
+			smath::Vec2 const pos {
+				keys.x() + static_cast<float>(black_positions[i]), keys.y()
+			};
+			renderer.draw_rectangle(
+			    selected ? accent : background, pos, { 4, 8 });
+			renderer.draw_rectangle_outline(foreground, pos, { 4, 8 });
 		}
 	}
 
