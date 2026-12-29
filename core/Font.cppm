@@ -8,8 +8,7 @@ using Glyph = CL::Array<u8, 8>;
 
 /// @brief Data structure containing glyphs for 8x8 fonts.
 struct Font {
-	/// @brief Load font from memory.
-	/// @param data Raw GNU Unifont data.
+	/// @brief Load font from UNSCII HEX data.
 	Font(CL::StringView const data)
 	{
 		for (auto const &line : data.lines()) {
@@ -18,32 +17,41 @@ struct Font {
 				continue;
 
 			auto const [cp_hex, data_hex] { *_chunk_res };
-			auto const _cp_res { CL::from_chars<char>(cp_hex, 16) };
+
+			auto const _cp_res { CL::from_chars<u32>(cp_hex, 16) };
 			if (_cp_res.is_err())
 				continue;
+
 			auto const cp { *_cp_res };
-
-			auto const _glyph {
-				data_hex.as_bytes()
-				    .chunks_exact(2)
-				    .map([](auto &chunk) {
-				        return static_cast<CL::StringView>(chunk);
-				    })
-				    .map([](auto &e) {
-				        return CL::from_chars<u8>(e, 16).unwrap_or(0);
-				    })
-				    .collect<CL::Array, 8>(),
-			};
-			if (_glyph.is_err())
+			if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
 				continue;
-			auto const glyph { *_glyph };
 
-			m_glyphs.insert_or_replace(cp, glyph);
+			if (data_hex.size() != 16)
+				continue;
+
+			Glyph glyph { };
+			uint i { 0 };
+			bool valid { true };
+
+			for (auto &chunk : data_hex.as_bytes().chunks_exact(2)) {
+				auto const byte {
+					CL::from_chars<u8>(static_cast<CL::StringView>(chunk), 16),
+				};
+
+				if (byte.is_err()) {
+					valid = false;
+					break;
+				}
+
+				glyph[i++] = *byte;
+			}
+
+			if (valid)
+				m_glyphs.insert_or_replace(static_cast<u32>(cp), glyph);
 		}
 	}
 
-	/// @brief Load font from a file.
-	/// @param path Path to GNU Unifont HEX file to load.
+	/// @brief Load font from a HEX file.
 	Font(CL::PathView const path)
 	    : Font { CL::fs::read_to_string(path).unwrap().view() }
 	{
@@ -51,15 +59,24 @@ struct Font {
 
 	~Font() = default;
 
-	/// @brief Get glyph for a character.
-	/// @param ch Character to get glyph for.
-	auto get(char const ch) const -> Glyph const &
+	/// @brief Get glyph for a Unicode codepoint.
+	auto get(u32 const ch) const -> Glyph const &
 	{
-		return m_glyphs.get(ch).unwrap_or(m_glyphs.get('?').unwrap());
+		auto const glyph { m_glyphs.get(ch) };
+		if (glyph.is_some())
+			return *glyph;
+
+		auto const fallback { m_glyphs.get(U'?') };
+		if (fallback.is_some())
+			return *fallback;
+
+		return EMPTY_GLYPH;
 	}
 
 private:
-	CL::HashMap<char, Glyph> m_glyphs;
+	static constexpr Glyph EMPTY_GLYPH { };
+
+	CL::HashMap<u32, Glyph> m_glyphs;
 };
 
 } // namespace HexKit

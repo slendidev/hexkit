@@ -28,7 +28,7 @@ struct SDLBackend final : Backend {
 
 		SDL_SetRenderVSync(m_renderer, 1);
 
-		m_main_tex = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+		m_main_tex = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA8888,
 		    SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
 		if (!m_main_tex) {
 			SDL_Log("Texture creation: %s", SDL_GetError());
@@ -231,9 +231,6 @@ private:
 
 } // namespace
 
-export void run_sdl()
-{
-	Application { CL::Box<SDLBackend>() }.run();
-}
+export void run_sdl() { Application { CL::Box<SDLBackend>() }.run(); }
 
 } // namespace HexKit

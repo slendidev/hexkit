@@ -9,6 +9,7 @@ import CommonLib;
 
 import :Backend;
 import :Config;
+import :Renderer;
 
 export namespace HexKit {
 
@@ -46,25 +47,29 @@ struct Application {
 
 		store.dump();
 
-		u8 *fb = new u8[SCREEN_W * SCREEN_H * 4];
-		memset(fb, 0xff, SCREEN_W * SCREEN_H * 4);
-
 		while (m_running) {
 			m_backend->poll_events();
 			if (m_backend->should_close()) {
 				m_running = false;
 			}
 
-			m_backend->present(fb);
+			m_renderer.clear(CL::Color<>::red());
+
+			m_renderer.draw_rectangle(
+			    CL::Color<>::blue(), { 20, 100 }, { 20, 50 });
+
+			auto const &fb { m_renderer.swap().data() };
+			m_backend->present(reinterpret_cast<u8 *>(fb));
 		}
 
 		m_backend->uninit();
-		delete[] fb;
 	}
 
 private:
 	bool m_running { true };
 	CL::Box<Backend> m_backend;
+
+	Renderer m_renderer;
 };
 
 } // namespace HexKit

@@ -1,0 +1,210 @@
+export module HexKit:Renderer;
+
+import CommonLib;
+import smath;
+
+import :Backend;
+import :Font;
+
+export namespace HexKit {
+
+/// @brief Renderer interface. This handles 2D graphics rendering as well as
+/// framebuffer swapping.
+struct Renderer {
+	using Framebuffer = CL::Array<CL::Color<>, SCREEN_W * SCREEN_H>;
+
+	/// @brief Swap the framebuffer and return the display framebuffer.
+	[[nodiscard]]
+	auto swap() noexcept -> Framebuffer &
+	{
+		auto &ret { work_fb() };
+		m_current = (m_current + 1) % 2;
+		return ret;
+	}
+
+	/// @brief Clear the framebuffer with a color.
+	void clear(CL::Color<> const color) noexcept
+	{
+		auto &fb { work_fb() };
+
+		for (auto &pixel : fb.iter())
+			pixel = color;
+	}
+
+	/// @brief Draw a line.
+	/// @param color The color of the line.
+	/// @param start The starting point of the line.
+	/// @param end The ending point of the line.
+	void put_line(CL::Color<> const color, smath::Vec2 const start,
+	    smath::Vec2 const end) noexcept
+	{
+		auto &fb { work_fb() };
+
+		int x0 { static_cast<int>(start.x()) };
+		int y0 { static_cast<int>(start.y()) };
+		int x1 { static_cast<int>(end.x()) };
+		int y1 { static_cast<int>(end.y()) };
+
+		int const dx { x1 > x0 ? x1 - x0 : x0 - x1 };
+		int const dy { y1 > y0 ? y0 - y1 : y1 - y0 };
+
+		int const sx { x0 < x1 ? 1 : -1 };
+		int const sy { y0 < y1 ? 1 : -1 };
+
+		int err { dx + dy };
+
+		for (;;) {
+			if (x0 >= 0 && x0 < static_cast<int>(SCREEN_W) && y0 >= 0
+			    && y0 < static_cast<int>(SCREEN_H))
+				fb[y0 * SCREEN_W + x0] = color;
+
+			if (x0 == x1 && y0 == y1)
+				break;
+
+			int const e2 { 2 * err };
+
+			if (e2 >= dy) {
+				err += dy;
+				x0 += sx;
+			}
+
+			if (e2 <= dx) {
+				err += dx;
+				y0 += sy;
+			}
+		}
+	}
+
+	/// @brief Draw a rectangle.
+	/// @param color The color of the rectangle.
+	/// @param pos The position of the rectangle.
+	/// @param size The size of the rectangle.
+	void draw_rectangle(CL::Color<> const color, smath::Vec2 const pos,
+	    smath::Vec2 const size) noexcept
+	{
+		auto &fb { work_fb() };
+
+		int const x0 { static_cast<int>(pos.x()) };
+		int const y0 { static_cast<int>(pos.y()) };
+		int const x1 { static_cast<int>(pos.x() + size.x()) };
+		int const y1 { static_cast<int>(pos.y() + size.y()) };
+
+		for (int y { y0 }; y < y1; ++y) {
+			for (int x { x0 }; x < x1; ++x) {
+				if (x >= 0 && x < static_cast<int>(SCREEN_W) && y >= 0
+				    && y < static_cast<int>(SCREEN_H))
+					fb[y * SCREEN_W + x] = color;
+			}
+		}
+	}
+
+	/// @brief Draw a rectangle outline.
+	/// @param color The color of the rectangle outline.
+	/// @param pos The position of the rectangle outline.
+	/// @param size The size of the rectangle outline.
+	void draw_rectangle_outline(CL::Color<> const color, smath::Vec2 const pos,
+	    smath::Vec2 const size) noexcept
+	{
+		auto &fb { work_fb() };
+
+		int const x0 { static_cast<int>(pos.x()) };
+		int const y0 { static_cast<int>(pos.y()) };
+		int const x1 { static_cast<int>(pos.x() + size.x()) };
+		int const y1 { static_cast<int>(pos.y() + size.y()) };
+
+		for (int y { y0 }; y < y1; ++y) {
+			for (int x { x0 }; x < x1; ++x) {
+				if (x == x0 || x == x1 - 1 || y == y0 || y == y1 - 1) {
+					if (x >= 0 && x < static_cast<int>(SCREEN_W) && y >= 0
+					    && y < static_cast<int>(SCREEN_H))
+						fb[y * SCREEN_W + x] = color;
+				}
+			}
+		}
+	}
+
+	/// @brief Draw a glyph.
+	/// @param color The color of the glyph.
+	/// @param font The font to use for the glyph.
+	/// @param ch The character to draw.
+	/// @param pos The position of the glyph.
+	void draw_glyph(CL::Color<> const color, Font const &font, u32 const ch,
+	    smath::Vec2 const pos) noexcept
+	{
+		auto &fb { work_fb() };
+		auto const &glyph { font.get(ch) };
+
+		int const x0 { static_cast<int>(pos.x()) };
+		int const y0 { static_cast<int>(pos.y()) };
+
+		for (int y { 0 }; y < 8; ++y) {
+			for (int x { 0 }; x < 8; ++x) {
+				if (!(glyph[y] & (0x80 >> x)))
+					continue;
+
+				int const px { x0 + x };
+				int const py { y0 + y };
+
+				if (px >= 0 && px < static_cast<int>(SCREEN_W) && py >= 0
+				    && py < static_cast<int>(SCREEN_H))
+					fb[py * SCREEN_W + px] = color;
+			}
+		}
+	}
+
+	/// @brief Draw a string.
+	/// @param color The color of the text.
+	/// @param font The font to use for the text.
+	/// @param str The string to draw.
+	void draw_string(CL::Color<> const color, Font const &font,
+	    CL::StringView const str, smath::Vec2 const pos) noexcept
+	{
+		auto cursor { pos };
+
+		for (auto const &ch : str.iter()) {
+			if (*ch == U'\n') {
+				cursor.x() = pos.x();
+				cursor.y() += 8;
+				continue;
+			}
+
+			draw_glyph(color, font, *ch, cursor);
+			cursor.x() += 8;
+		}
+	}
+
+	/// @brief Measure the size of a string.
+	/// @param str The string to measure.
+	[[nodiscard]]
+	auto measure_string(CL::StringView const str) const noexcept -> smath::Vec2
+	{
+		uint width { 0 };
+		uint height { 8 };
+		uint line_width { 0 };
+
+		for (auto const &ch : str.iter()) {
+			if (ch == U'\n') {
+				line_width = 0;
+				height += 8;
+				continue;
+			}
+
+			line_width += 8;
+			if (line_width > width)
+				width = line_width;
+		}
+
+		return smath::Vec2 {
+			static_cast<float>(width),
+			static_cast<float>(height),
+		};
+	}
+
+private:
+	auto work_fb() noexcept -> Framebuffer & { return m_fbs[m_current]; }
+
+	uint m_current { 0 };
+	CL::Array<Framebuffer, 2> m_fbs { };
+};
+
+}

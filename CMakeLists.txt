@@ -18,6 +18,10 @@ if(NOT PLATFORM IN_LIST _platforms)
 endif()
 
 add_subdirectory(third_party/cista)
+set(SMATH_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SMATH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(SMATH_BUILD_MODULES ON CACHE BOOL "" FORCE)
+add_subdirectory(third_party/smath)
 add_subdirectory(third_party/CommonLib)
 set_target_properties(CommonLib PROPERTIES CXX_STANDARD ${CMAKE_CXX_STANDARD} CXX_EXTENSIONS ON)
 
