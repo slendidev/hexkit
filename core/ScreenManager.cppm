@@ -132,11 +132,13 @@ public:
 
 	void draw_keyboard(Renderer &renderer, AppData const &data,
 	    smath::Vec2 minimap_origin, CL::Color<> foreground,
-	    CL::Color<> background, CL::Color<> accent) const
+	    CL::Color<> muted_foreground, CL::Color<> background, CL::Color<> accent) const
 	{
 		if (!m_active.entry)
 			return;
 		auto const note { m_active.entry->screen->selected_note(data) };
+		auto const key_color { note.is_some() && *note <= 127
+		    ? foreground : muted_foreground };
 		int const base { note.is_some() && *note <= 127 ? (*note / 12) * 12
 			                                            : 60 };
 		static constexpr int white_notes[] { 0, 2, 4, 5, 7, 9, 11 };
@@ -158,7 +160,7 @@ public:
 			smath::Vec2 const size { i == 6 ? 5.f : 6.f, 14 };
 			if (selected)
 				renderer.draw_rectangle(accent, pos, size);
-			renderer.draw_rectangle_outline(foreground, pos, size);
+			renderer.draw_rectangle_outline(key_color, pos, size);
 		}
 		for (int i { }; i < 5; ++i) {
 			bool const selected { note.is_some()
@@ -168,7 +170,7 @@ public:
 			};
 			renderer.draw_rectangle(
 			    selected ? accent : background, pos, { 4, 8 });
-			renderer.draw_rectangle_outline(foreground, pos, { 4, 8 });
+			renderer.draw_rectangle_outline(key_color, pos, { 4, 8 });
 		}
 	}
 

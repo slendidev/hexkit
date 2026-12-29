@@ -138,6 +138,7 @@ struct Application {
 
 			m_screens.draw_keyboard(m_renderer, m_data, { 318, 32 },
 			    m_config.get_color(InterfaceConfig::foreground).unwrap(),
+			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
 			    m_config.get_color(InterfaceConfig::background).unwrap(),
 			    m_config.get_color(InterfaceConfig::primary_accent).unwrap());
 

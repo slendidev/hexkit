@@ -437,8 +437,13 @@ export struct PhraseScreen final : Screen {
 
 	auto selected_note(AppData const &data) const -> CL::Option<u8> override
 	{
-		auto note { data.phrases[m_id.value][m_cursor.row].note };
-		return note == empty_value ? CL::Option<u8> { } : CL::Option<u8> { note };
+		auto const &phrase { data.phrases[m_id.value] };
+		for (int row = m_cursor.row; row >= 0; --row) {
+			auto const note { phrase[row].note };
+			if (note != empty_value)
+				return note <= 127 ? CL::Option<u8> { note } : CL::Option<u8> { };
+		}
+		return { };
 	}
 
 	void tick(ScreenContext &ctx) override
