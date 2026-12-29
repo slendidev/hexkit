@@ -1,12 +1,12 @@
-add_library(core STATIC src/Application.cpp)
+add_library(core STATIC)
 
 target_sources(core PUBLIC
     FILE_SET CXX_MODULES FILES
-        src/HexKit.cppm
-        src/Application.cppm
-        src/Backend.cppm
-        src/Config.cppm
-        src/Font.cppm
+        HexKit.cppm
+        Config.cppm
+        Font.cppm
+        Application.cppm
+        Backend.cppm
 )
 
 target_link_libraries(core PUBLIC CommonLib cista)
