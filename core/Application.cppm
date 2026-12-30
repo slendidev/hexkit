@@ -142,11 +142,18 @@ struct Application {
 			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
 			    m_config.get_color(InterfaceConfig::primary_accent).unwrap());
 
-			m_screens.draw_keyboard(m_renderer, m_data, { 314, 32 },
+			m_screens.draw_keyboard(m_renderer, m_data, { 314, 48 },
 			    m_config.get_color(InterfaceConfig::foreground).unwrap(),
 			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
 			    m_config.get_color(InterfaceConfig::background).unwrap(),
 			    m_config.get_color(InterfaceConfig::primary_accent).unwrap());
+
+			m_renderer.draw_string(
+			    m_config.get_color(InterfaceConfig::foreground).unwrap(), font,
+			    CL::format(
+			        "T:{}", m_data.project_config.get_byte("tempo").unwrap())
+			        .view(),
+			    { 312, 56 });
 
 			auto const &fb { m_renderer.swap().data() };
 			m_backend->present(reinterpret_cast<u8 *>(fb));
