@@ -5,6 +5,7 @@ import CommonLib;
 export namespace HexKit {
 
 inline constexpr u8 empty_value { 0xff };
+inline constexpr u8 note_off { 0xfe };
 
 struct ChainId {
 	u8 value { empty_value };

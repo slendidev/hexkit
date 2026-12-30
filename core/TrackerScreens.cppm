@@ -112,6 +112,7 @@ struct GridEditor {
 	u8 last[9] { };
 	u8 value { };
 	bool editing { };
+	bool started_empty { };
 
 	template<typename Set, typename Clear>
 	void update(InputManager const &input, int column, CL::Option<u8> current,
@@ -125,6 +126,12 @@ struct GridEditor {
 		if (input.pressed(&InputState::enter)
 		    && !input.held(&InputState::mod)) {
 			editing = true;
+			started_empty = current.is_none();
+			if (input.held(&InputState::alt)) {
+				clear();
+				editing = false;
+				return;
+			}
 			value = current.is_some() ? *current : last[column];
 			if (value < min && current.is_none())
 				value = static_cast<u8>(min);
@@ -246,6 +253,10 @@ struct GridCell {
 
 	void note(CL::Option<u8> value) const
 	{
+		if (value.is_some() && *value == note_off) {
+			text("OFF");
+			return;
+		}
 		if (value.is_none() || *value > 127) {
 			text("---", true);
 			return;
@@ -494,6 +505,13 @@ export struct PhraseScreen final : Screen {
 			    [&] {
 				    switch (column) {
 				    case 0:
+					    if (m_editor.started_empty) {
+						    step.note = note_off;
+						    step.velocity = empty_value;
+						    step.instrument = { };
+						    break;
+					    }
+					    [[fallthrough]];
 				    case 1:
 				    case 2:
 					    step.note = empty_value;
