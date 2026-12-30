@@ -42,12 +42,14 @@ struct EmptyCellTap {
 	int row { -1 }, column { -1 };
 	bool was_empty { };
 
-	auto update(InputManager const &input, Cursor const &cursor, bool empty) -> bool
+	auto update(InputManager const &input, Cursor const &cursor, bool empty)
+	    -> bool
 	{
 		if (!input.pressed(&InputState::enter) || input.held(&InputState::mod))
 			return false;
 		auto const now { std::chrono::steady_clock::now() };
-		bool const twice { was_empty && row == cursor.row && column == cursor.column
+		bool const twice { was_empty && row == cursor.row
+			&& column == cursor.column
 			&& now - last < std::chrono::milliseconds(400) };
 		last = now;
 		row = cursor.row;
@@ -71,7 +73,8 @@ auto phrase_empty(AppData::Phrase const &phrase) -> bool
 {
 	for (int row = 0; row < AppData::pattern_rows; ++row) {
 		auto const &step { phrase[row] };
-		if (step.note != empty_value || step.velocity != empty_value || step.instrument.value != empty_value)
+		if (step.note != empty_value || step.velocity != empty_value
+		    || step.instrument.value != empty_value)
 			return false;
 		for (int i = 0; i < 3; ++i)
 			if (step.effects[i].id != empty_value)
@@ -80,12 +83,14 @@ auto phrase_empty(AppData::Phrase const &phrase) -> bool
 	return true;
 }
 
-auto unused_chain(AppData const &data, int skip_row, int skip_column) -> CL::Option<u8>
+auto unused_chain(AppData const &data, int skip_row, int skip_column)
+    -> CL::Option<u8>
 {
 	bool used[256] { };
 	for (int row = 0; row < AppData::song_rows; ++row)
 		for (int column = 0; column < AppData::tracks; ++column)
-			if ((row != skip_row || column != skip_column) && data.song[row][column].value != empty_value)
+			if ((row != skip_row || column != skip_column)
+			    && data.song[row][column].value != empty_value)
 				used[data.song[row][column].value] = true;
 	for (int id = 0; id < 255; ++id)
 		if (!used[id] && chain_empty(data.chains[id]))
@@ -93,12 +98,14 @@ auto unused_chain(AppData const &data, int skip_row, int skip_column) -> CL::Opt
 	return { };
 }
 
-auto unused_phrase(AppData const &data, int chain_id, int skip_row) -> CL::Option<u8>
+auto unused_phrase(AppData const &data, int chain_id, int skip_row)
+    -> CL::Option<u8>
 {
 	bool used[256] { };
 	for (int id = 0; id < 256; ++id)
 		for (int row = 0; row < AppData::pattern_rows; ++row)
-			if ((id != chain_id || row != skip_row) && data.chains[id][row].phrase.value != empty_value)
+			if ((id != chain_id || row != skip_row)
+			    && data.chains[id][row].phrase.value != empty_value)
 				used[data.chains[id][row].phrase.value] = true;
 	for (int id = 0; id < 255; ++id)
 		if (!used[id] && phrase_empty(data.phrases[id]))
@@ -196,6 +203,17 @@ constexpr Column phrase_columns[] {
 	{ "FX3", 24 },
 	{ "", 24 },
 };
+constexpr Column table_columns[] {
+	{ "NOTE", 40 },
+	{ "VEL", 32 },
+	{ "FX1", 24 },
+	{ "", 24 },
+	{ "FX2", 24 },
+	{ "", 24 },
+	{ "FX3", 24 },
+	{ "", 24 },
+};
+constexpr Column instrument_columns[] { { "TABLE", 64 } };
 
 void draw_text(
     ScreenContext &ctx, CL::StringView text, smath::Vec2 pos, CL::Color<> color)
@@ -205,7 +223,8 @@ void draw_text(
 
 auto id_value(auto id) -> CL::Option<u8>
 {
-	return id.value == empty_value ? CL::Option<u8> { } : CL::Option<u8> { id.value };
+	return id.value == empty_value ? CL::Option<u8> { }
+	                               : CL::Option<u8> { id.value };
 }
 
 struct GridCell {
@@ -237,9 +256,10 @@ struct GridCell {
 			    cursor_color, { right + 1, bottom }, { 1, 1 });
 		}
 
-		draw_text(ctx, value, pos, muted
-		    ? ctx.config.get_color(InterfaceConfig::muted_foreground).unwrap()
-		    : foreground);
+		draw_text(ctx, value, pos,
+		    muted ? ctx.config.get_color(InterfaceConfig::muted_foreground)
+		                .unwrap()
+		          : foreground);
 	}
 
 	void byte(CL::Option<u8> value, bool muted = false) const
@@ -307,7 +327,6 @@ void draw_grid(ScreenContext &ctx, Cursor &cursor, Column const (&columns)[N],
 	};
 
 	cursor.update(ctx.input, rows, N);
-	draw_text(ctx, "ROW", { 16, 32 }, heading_color);
 
 	float x { 48 };
 	for (auto const &column : columns) {
@@ -317,9 +336,9 @@ void draw_grid(ScreenContext &ctx, Cursor &cursor, Column const (&columns)[N],
 
 	for (int row { }; row < rows; ++row) {
 		float const y { 48.f + 12.f * row };
-		auto const row_color { cursor.row == row ? cursor_color
-		    : phrase_rows && (first_row + row) % 4 == 0 ? secondary_color
-		    : foreground };
+		auto const row_color { cursor.row == row            ? cursor_color
+			    : phrase_rows && (first_row + row) % 4 == 0 ? secondary_color
+			                                                : foreground };
 		GridCell { ctx, { 16, y }, row_color, cursor_color }.byte(
 		    static_cast<u8>(first_row + row));
 		x = 48;
@@ -340,23 +359,28 @@ export struct SongScreen final : Screen {
 	auto selected_chain(AppData const &data) const -> CL::Option<ChainId>
 	{
 		auto id { data.song[m_cursor.row][m_cursor.column] };
-		return id.value == empty_value ? CL::Option<ChainId> { } : CL::Option<ChainId> { id };
+		return id.value == empty_value ? CL::Option<ChainId> { }
+		                               : CL::Option<ChainId> { id };
 	}
 
 	void tick(ScreenContext &ctx) override
 	{
 		auto &cell { ctx.data.song[m_cursor.row][m_cursor.column] };
 		if (m_tap.update(ctx.input, m_cursor, cell.value == empty_value)) {
-			if (auto id = unused_chain(ctx.data, m_cursor.row, m_cursor.column); id.is_some())
+			if (auto id = unused_chain(ctx.data, m_cursor.row, m_cursor.column);
+			    id.is_some())
 				cell = ChainId { *id };
 		}
 		m_editor.update(
 		    ctx.input, m_cursor.column, id_value(cell),
-		    [&](u8 value) { cell = ChainId { value }; }, [&] { cell = { }; }, 254);
+		    [&](u8 value) { cell = ChainId { value }; }, [&] { cell = { }; },
+		    254);
 		draw_grid(ctx, m_cursor, song_columns, AppData::song_rows,
 		    [&](int row, int column, GridCell cell) {
 			    auto const id { ctx.data.song[row][column] };
-			    cell.byte(id_value(id), id.value != empty_value && chain_empty(ctx.data.chains[id.value]));
+			    cell.byte(id_value(id),
+			        id.value != empty_value
+			            && chain_empty(ctx.data.chains[id.value]));
 		    });
 	}
 
@@ -382,15 +406,19 @@ export struct ChainScreen final : Screen {
 	auto selected_phrase(AppData const &data) const -> CL::Option<PhraseId>
 	{
 		auto id { data.chains[m_id.value][m_cursor.row].phrase };
-		return id.value == empty_value ? CL::Option<PhraseId> { } : CL::Option<PhraseId> { id };
+		return id.value == empty_value ? CL::Option<PhraseId> { }
+		                               : CL::Option<PhraseId> { id };
 	}
 
 	void tick(ScreenContext &ctx) override
 	{
 		auto &chain { ctx.data.chains[m_id.value] };
 		auto &step { chain[m_cursor.row] };
-		if (m_cursor.column == 0 && m_tap.update(ctx.input, m_cursor, step.phrase.value == empty_value)) {
-			if (auto id = unused_phrase(ctx.data, m_id.value, m_cursor.row); id.is_some())
+		if (m_cursor.column == 0
+		    && m_tap.update(
+		        ctx.input, m_cursor, step.phrase.value == empty_value)) {
+			if (auto id = unused_phrase(ctx.data, m_id.value, m_cursor.row);
+			    id.is_some())
 				step.phrase = PhraseId { *id };
 		}
 		m_editor.update(
@@ -408,7 +436,8 @@ export struct ChainScreen final : Screen {
 				    step.phrase = { };
 			    else
 				    step.transpose = ChainStep { }.transpose;
-		    }, m_cursor.column == 0 ? 254 : 255);
+		    },
+		    m_cursor.column == 0 ? 254 : 255);
 		draw_grid(ctx, m_cursor, chain_columns, AppData::pattern_rows,
 		    [&](int row, int column, GridCell cell) {
 			    auto const &step { chain[row] };
@@ -443,7 +472,8 @@ export struct PhraseScreen final : Screen {
 	    -> CL::Option<InstrumentId>
 	{
 		auto id { data.phrases[m_id.value][m_cursor.row].instrument };
-		return id.value == empty_value ? CL::Option<InstrumentId> { } : CL::Option<InstrumentId> { id };
+		return id.value == empty_value ? CL::Option<InstrumentId> { }
+		                               : CL::Option<InstrumentId> { id };
 	}
 
 	auto selected_note(AppData const &data) const -> CL::Option<u8> override
@@ -452,7 +482,8 @@ export struct PhraseScreen final : Screen {
 		for (int row = m_cursor.row; row >= 0; --row) {
 			auto const note { phrase[row].note };
 			if (note != empty_value)
-				return note <= 127 ? CL::Option<u8> { note } : CL::Option<u8> { };
+				return note <= 127 ? CL::Option<u8> { note }
+				                   : CL::Option<u8> { };
 		}
 		return { };
 	}
@@ -465,15 +496,20 @@ export struct PhraseScreen final : Screen {
 		{
 			CL::Option<u8> current;
 			if (column == 0)
-				current = step.note == empty_value ? CL::Option<u8> { } : CL::Option<u8> { step.note };
+				current = step.note == empty_value
+				    ? CL::Option<u8> { }
+				    : CL::Option<u8> { step.note };
 			else if (column == 1)
-				current = step.velocity == empty_value ? CL::Option<u8> { } : CL::Option<u8> { step.velocity };
+				current = step.velocity == empty_value
+				    ? CL::Option<u8> { }
+				    : CL::Option<u8> { step.velocity };
 			else if (column == 2)
 				current = id_value(step.instrument);
 			else {
 				auto const &effect { step.effects[(column - 3) / 2] };
 				if (effect.id != empty_value)
-					current = (column - 3) % 2 == 0 ? effect.id : effect.parameter;
+					current
+					    = (column - 3) % 2 == 0 ? effect.id : effect.parameter;
 			}
 			m_editor.update(
 			    ctx.input, column, current,
@@ -528,18 +564,25 @@ export struct PhraseScreen final : Screen {
 				    }
 				    }
 			    },
-			    column == 0 ? 127 : (column >= 3 && (column - 3) % 2 == 1 ? 255 : 254), column == 0 ? 12 : 0,
-			    column == 0 ? 12 : 16);
+			    column == 0
+			        ? 127
+			        : (column >= 3 && (column - 3) % 2 == 1 ? 255 : 254),
+			    column == 0 ? 12 : 0, column == 0 ? 12 : 16);
 		}
-		draw_grid(ctx, m_cursor, phrase_columns, AppData::pattern_rows,
+		draw_grid(
+		    ctx, m_cursor, phrase_columns, AppData::pattern_rows,
 		    [&](int row, int column, GridCell cell) {
 			    auto const &step { phrase[row] };
 			    switch (column) {
 			    case 0:
-				    cell.note(step.note == empty_value ? CL::Option<u8> { } : CL::Option<u8> { step.note });
+				    cell.note(step.note == empty_value
+				            ? CL::Option<u8> { }
+				            : CL::Option<u8> { step.note });
 				    break;
 			    case 1:
-				    cell.byte(step.velocity == empty_value ? CL::Option<u8> { } : CL::Option<u8> { step.velocity });
+				    cell.byte(step.velocity == empty_value
+				            ? CL::Option<u8> { }
+				            : CL::Option<u8> { step.velocity });
 				    break;
 			    case 2:
 				    cell.byte(id_value(step.instrument));
@@ -550,18 +593,24 @@ export struct PhraseScreen final : Screen {
 				    if (field % 2 == 0)
 					    cell.effect_name(effect);
 				    else
-					    cell.byte(
-					        effect.id != empty_value ? effect.parameter : u8 { 0 });
+					    cell.byte(effect.id != empty_value ? effect.parameter
+					                                       : u8 { 0 });
 				    break;
 			    }
 			    }
-		    }, 0, true);
+		    },
+		    0, true);
 	}
 
 private:
 	PhraseId m_id;
 	Cursor m_cursor;
 	GridEditor m_editor { .last = { 60 } };
+};
+
+struct TableSelection {
+	TableId table;
+	InstrumentId instrument;
 };
 
 export struct InstrumentScreen final : Screen {
@@ -575,16 +624,135 @@ export struct InstrumentScreen final : Screen {
 	auto selected_table(AppData const &data) const -> CL::Option<TableId>
 	{
 		auto id { data.instruments[m_id.value].table };
-		return id.value == empty_value ? CL::Option<TableId> { } : CL::Option<TableId> { id };
+		return id.value == empty_value ? CL::Option<TableId> { }
+		                               : CL::Option<TableId> { id };
 	}
 
 	auto selected_instrument(AppData const &) const -> CL::Option<InstrumentId>
 	{
 		return m_id;
 	}
+	auto selected_table_page(AppData const &data) const
+	    -> CL::Option<TableSelection>
+	{
+		auto table { selected_table(data) };
+		if (table.is_none())
+			return { };
+		return TableSelection { *table, m_id };
+	}
+	void tick(ScreenContext &ctx) override
+	{
+		auto &table { ctx.data.instruments[m_id.value].table };
+		m_editor.update(
+		    ctx.input, 0, id_value(table),
+		    [&](u8 value) { table = TableId { value }; }, [&] { table = { }; },
+		    254);
+		draw_grid(ctx, m_cursor, instrument_columns, 1,
+		    [&](int, int, GridCell cell) { cell.byte(id_value(table)); });
+	}
 
 private:
 	InstrumentId m_id;
+	Cursor m_cursor;
+	GridEditor m_editor;
+};
+
+export struct TableScreen final : Screen {
+	using EnterArg = TableSelection;
+	auto name() const -> CL::StringView override { return "Table"; }
+	auto shorthand() const -> char override { return 'T'; }
+	auto identifier() const -> CL::Option<u8> override
+	{
+		return m_selection.table.value;
+	}
+	void enter(TableSelection selection)
+	{
+		m_selection = selection;
+		m_cursor = { };
+	}
+	auto selected_instrument(AppData const &) const -> CL::Option<InstrumentId>
+	{
+		return m_selection.instrument;
+	}
+	void tick(ScreenContext &ctx) override
+	{
+		auto &table { ctx.data.tables[m_selection.table.value] };
+		auto &step { table[m_cursor.row] };
+		int const column { m_cursor.column };
+		CL::Option<u8> current;
+		if (column == 0)
+			current = step.note == empty_value ? CL::Option<u8> { }
+			                                   : CL::Option<u8> { step.note };
+		else if (column == 1)
+			current = step.velocity == empty_value
+			    ? CL::Option<u8> { }
+			    : CL::Option<u8> { step.velocity };
+		else {
+			auto const &effect { step.effects[(column - 2) / 2] };
+			if (effect.id != empty_value)
+				current = (column - 2) % 2 == 0 ? effect.id : effect.parameter;
+		}
+		m_editor.update(
+		    ctx.input, column, current,
+		    [&](u8 value) {
+			    if (column == 0)
+				    step.note = value;
+			    else if (column == 1)
+				    step.velocity = value;
+			    else {
+				    auto &effect { step.effects[(column - 2) / 2] };
+				    if ((column - 2) % 2 == 0)
+					    effect.id = value;
+				    else if (effect.id != empty_value)
+					    effect.parameter = value;
+			    }
+		    },
+		    [&] {
+			    if (column == 0)
+				    step.note = m_editor.started_empty ? note_off : empty_value;
+			    else if (column == 1)
+				    step.velocity = empty_value;
+			    else {
+				    auto &effect { step.effects[(column - 2) / 2] };
+				    if ((column - 2) % 2 == 0)
+					    effect = { };
+				    else if (effect.id != empty_value)
+					    effect.parameter = 0;
+			    }
+		    },
+		    column == 0 ? 127
+		                : (column >= 2 && (column - 2) % 2 == 1 ? 255 : 254));
+		draw_grid(
+		    ctx, m_cursor, table_columns, AppData::pattern_rows,
+		    [&](int row, int col, GridCell cell) {
+			    auto const &item { table[row] };
+			    if (col == 0) {
+				    if (item.note == note_off)
+					    cell.text("OFF");
+				    else
+					    cell.byte(item.note == empty_value
+					            ? CL::Option<u8> { }
+					            : CL::Option<u8> { item.note });
+			    } else if (col == 1)
+				    cell.byte(item.velocity == empty_value
+				            ? CL::Option<u8> { }
+				            : CL::Option<u8> { item.velocity });
+			    else {
+				    auto const &effect { item.effects[(col - 2) / 2] };
+				    if ((col - 2) % 2 == 0)
+					    cell.effect_name(effect);
+				    else
+					    cell.byte(effect.id != empty_value ? effect.parameter
+					                                       : u8 { 0 });
+			    }
+		    },
+		    0, true);
+	}
+
+private:
+	TableSelection m_selection;
+	Cursor m_cursor;
+	GridEditor m_editor;
 };
 
 export struct InstrumentModsScreen final : Screen {

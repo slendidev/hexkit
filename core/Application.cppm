@@ -37,6 +37,8 @@ struct Application {
 		    "Primary accent color", CL::Color(0xff6666ffu));
 		m_config.register_color(InterfaceConfig::secondary_accent,
 		    "Secondary accent color", CL::Color(0x7e9ab8ffu));
+		m_config.register_color(InterfaceConfig::play_indicator,
+		    "Play indicator color", CL::Color(0x10b600ffu));
 		m_config.register_byte(
 		    "core/audio/master_volume", "Master volume", 100, 0, 100);
 
@@ -44,6 +46,7 @@ struct Application {
 		auto &chain { m_screens.add_screen<ChainScreen>() };
 		auto &phrase { m_screens.add_screen<PhraseScreen>() };
 		auto &instrument { m_screens.add_screen<InstrumentScreen>() };
+		auto &table { m_screens.add_screen<TableScreen>() };
 		auto &settings { m_screens.add_screen<SettingsScreen>() };
 		auto &project { m_screens.add_screen<ProjectScreen>() };
 		auto &scale { m_screens.add_screen<ScaleScreen>() };
@@ -60,6 +63,9 @@ struct Application {
 		m_screens.add_return_transition(chain, Direction::Left, song);
 		m_screens.add_return_transition(phrase, Direction::Left, chain);
 		m_screens.add_return_transition(instrument, Direction::Left, phrase);
+		m_screens.add_transition(instrument, Direction::Right, table,
+		    &InstrumentScreen::selected_table_page);
+		m_screens.add_return_transition(table, Direction::Left, instrument);
 
 		m_screens.add_transition(song, Direction::Up, project);
 		m_screens.add_transition(chain, Direction::Up, project);
@@ -71,11 +77,14 @@ struct Application {
 		m_screens.add_return_transition(settings, Direction::Down, project);
 		m_screens.add_transition(instrument, Direction::Up, mods,
 		    &InstrumentScreen::selected_instrument);
+		m_screens.add_transition(
+		    table, Direction::Up, mods, &TableScreen::selected_instrument);
 		m_screens.add_transition(mods, Direction::Up, pool);
 		m_screens.add_return_transition(mods, Direction::Down, instrument);
+		m_screens.add_return_transition(mods, Direction::Down, table);
 		m_screens.add_return_transition(pool, Direction::Down, mods);
 
-		Screen *tracker_pages[] { &song, &chain, &phrase, &instrument };
+		Screen *tracker_pages[] { &song, &chain, &phrase, &instrument, &table };
 		for (auto *page : tracker_pages) {
 			m_screens.add_transition(*page, Direction::Down, mixer);
 			m_screens.add_return_transition(mixer, Direction::Up, *page);
@@ -131,12 +140,11 @@ struct Application {
 			m_screens.tick(ctx);
 			m_screens.draw_title(m_renderer, font, { 16, 16 },
 			    m_config.get_color(InterfaceConfig::foreground).unwrap());
-			m_screens.draw_minimap(m_renderer, font, { 320, 32 },
+			m_screens.draw_minimap(m_renderer, font, { 312, 32 },
 			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
-			    m_config.get_color(InterfaceConfig::primary_accent)
-			        .unwrap());
+			    m_config.get_color(InterfaceConfig::primary_accent).unwrap());
 
-			m_screens.draw_keyboard(m_renderer, m_data, { 318, 32 },
+			m_screens.draw_keyboard(m_renderer, m_data, { 314, 32 },
 			    m_config.get_color(InterfaceConfig::foreground).unwrap(),
 			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
 			    m_config.get_color(InterfaceConfig::background).unwrap(),
