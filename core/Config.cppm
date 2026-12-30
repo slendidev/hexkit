@@ -9,9 +9,6 @@ namespace InterfaceConfig {
 inline constexpr char background[] { "core/interface/background" };
 inline constexpr char foreground[] { "core/interface/foreground" };
 inline constexpr char muted_foreground[] { "core/interface/muted_foreground" };
-inline constexpr char selection_foreground[] {
-	"core/interface/selection_foreground"
-};
 inline constexpr char primary_accent[] { "core/interface/primary_accent" };
 inline constexpr char secondary_accent[] { "core/interface/secondary_accent" };
 inline constexpr char play_indicator[] { "core/interface/play_indicator" };
@@ -19,11 +16,23 @@ inline constexpr char play_indicator[] { "core/interface/play_indicator" };
 }
 
 struct ConfigValue {
-	CL::Variant<u8, CL::Color<>> value;
+	CL::Variant<u8, CL::Color<>, bool> value;
+	CL::Variant<u8, CL::Color<>, bool> default_value;
 	u32 min { 0 }, max { 255 };
 };
 
 struct ConfigStore {
+	void register_bool(
+	    CL::String const k, CL::String const label, bool def = false)
+	{
+		m_store.insert_or_replace(
+		    k, ConfigValue { .value = def, .default_value = def });
+		m_labels.insert_or_replace(k, label);
+	}
+	auto get_value(CL::String const &key) -> CL::Option<ConfigValue &>
+	{
+		return m_store.get(key);
+	}
 	void register_color(CL::String const k, CL::String const label,
 	    CL::Color<> const def = CL::Color<>::white())
 	{
@@ -31,6 +40,7 @@ struct ConfigStore {
 		    CL::String(CL::StringView(k.data(), k.size())),
 		    ConfigValue {
 		        .value = def,
+		        .default_value = def,
 		        .min = 0,
 		        .max = 0xffffff,
 		    });
@@ -44,6 +54,7 @@ struct ConfigStore {
 		    CL::String(CL::StringView(k.data(), k.size())),
 		    ConfigValue {
 		        .value = def,
+		        .default_value = def,
 		        .min = min,
 		        .max = max,
 		    });

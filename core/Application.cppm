@@ -31,8 +31,6 @@ struct Application {
 		    CL::Color(0xffffffffu));
 		m_config.register_color(InterfaceConfig::muted_foreground,
 		    "Muted foreground color", CL::Color(0xaaaaaaffu));
-		m_config.register_color(InterfaceConfig::selection_foreground,
-		    "Selected minimap letter color", CL::Color(0xffa0a0ffu));
 		m_config.register_color(InterfaceConfig::primary_accent,
 		    "Primary accent color", CL::Color(0xff6666ffu));
 		m_config.register_color(InterfaceConfig::secondary_accent,

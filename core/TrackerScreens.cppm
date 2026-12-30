@@ -121,6 +121,23 @@ struct GridEditor {
 	bool editing { };
 	bool started_empty { };
 
+	static auto reset_pressed(InputManager const &input) -> bool
+	{
+		return input.held(&InputState::enter)
+		    && (input.pressed(&InputState::alt)
+		        || (input.pressed(&InputState::enter)
+		            && input.held(&InputState::alt)));
+	}
+
+	void update_bool(InputManager const &input, bool &value, bool default_value)
+	{
+		if (reset_pressed(input))
+			value = default_value;
+		else if (input.pressed(&InputState::enter)
+		    && !input.held(&InputState::mod))
+			value = !value;
+	}
+
 	template<typename Set, typename Clear>
 	void update(InputManager const &input, int column, CL::Option<u8> current,
 	    Set set, Clear clear, int max = 255, int min = 0,
@@ -134,7 +151,7 @@ struct GridEditor {
 		    && !input.held(&InputState::mod)) {
 			editing = true;
 			started_empty = current.is_none();
-			if (input.held(&InputState::alt)) {
+			if (reset_pressed(input)) {
 				clear();
 				editing = false;
 				return;
@@ -148,7 +165,7 @@ struct GridEditor {
 		}
 		if (!editing)
 			return;
-		if (input.pressed(&InputState::alt)) {
+		if (reset_pressed(input)) {
 			clear();
 			editing = false;
 			return;
@@ -772,14 +789,336 @@ export struct InstrumentPoolScreen final : Screen {
 	auto shorthand() const -> char override { return 'U'; }
 };
 
-export struct SettingsScreen final : Screen {
-	auto name() const -> CL::StringView override { return "Settings"; }
-	auto shorthand() const -> char override { return 'F'; }
+struct ByteField {
+	static void update(GridEditor &editor, InputManager const &input, u8 &value,
+	    u8 default_value, int min, int max)
+	{
+		editor.update(
+		    input, 0, value, [&](u8 v) { value = v; },
+		    [&] { value = default_value; }, max, min);
+	}
+
+	static void draw(
+	    ScreenContext &ctx, smath::Vec2 right, u8 value, bool selected)
+	{
+		auto const fg {
+			ctx.config.get_color(InterfaceConfig::foreground).unwrap()
+		};
+		auto const muted {
+			ctx.config.get_color(InterfaceConfig::muted_foreground).unwrap()
+		};
+		auto const accent {
+			ctx.config.get_color(InterfaceConfig::primary_accent).unwrap()
+		};
+		auto const hex { CL::format("{:02X}", value) };
+		auto const decimal { CL::format("{}", value) };
+		float const x {
+			right.x() - ctx.renderer.measure_string(hex.view()).x(),
+		};
+
+		GridCell { ctx, { x, right.y() }, fg, accent, selected }.text(
+		    hex.view());
+		draw_text(ctx, decimal.view(),
+		    { x - ctx.renderer.measure_string(decimal.view()).x(), right.y() },
+		    muted);
+	}
 };
 
-export struct ProjectScreen final : Screen {
+struct ColorField {
+	static void update(GridEditor &editor, InputManager const &input,
+	    CL::Color<> &value, CL::Color<> default_value, int component)
+	{
+		auto channels { value.as_rgba8() };
+		auto const defaults { default_value.as_rgba8() };
+		auto set = [&](u8 v) {
+			channels[component] = v;
+			value = CL::Color<>(
+			    channels[0], channels[1], channels[2], channels[3]);
+		};
+		editor.update(input, component, channels[component], set,
+		    [&] { set(defaults[component]); });
+	}
+
+	static void draw(ScreenContext &ctx, smath::Vec2 right, CL::Color<> value,
+	    bool selected, int component)
+	{
+		auto const fg {
+			ctx.config.get_color(InterfaceConfig::foreground).unwrap()
+		};
+		auto const accent {
+			ctx.config.get_color(InterfaceConfig::primary_accent).unwrap()
+		};
+		auto const bg {
+			ctx.config.get_color(InterfaceConfig::background).unwrap()
+		};
+		auto const channels { value.as_rgba8() };
+		float const x { right.x() - 48.f };
+
+		for (int n = 0; n < 3; ++n) {
+			auto const hex { CL::format("{:02X}", channels[n]) };
+			GridCell {
+				.ctx = ctx,
+				.pos = { x + n * 16.f, right.y() },
+				.foreground = fg,
+				.cursor_color = accent,
+				.selected = selected && component == n,
+			}
+			    .text(hex.view());
+		}
+
+		ctx.renderer.draw_rectangle(value, { x - 8, right.y() }, { 8, 8 });
+		ctx.renderer.draw_rectangle_outline(bg.brightness() > 0.5f
+		        ? CL::Color<>::black()
+		        : CL::Color<>::white(),
+		    { x - 8, right.y() }, { 8, 8 });
+	}
+};
+
+struct BoolField {
+	static void update(GridEditor &editor, InputManager const &input,
+	    bool &value, bool default_value)
+	{
+		editor.update_bool(input, value, default_value);
+	}
+
+	static void draw(
+	    ScreenContext &ctx, smath::Vec2 right, bool value, bool selected)
+	{
+		auto const fg {
+			ctx.config.get_color(InterfaceConfig::foreground).unwrap()
+		};
+		auto const accent {
+			ctx.config.get_color(InterfaceConfig::primary_accent).unwrap()
+		};
+		auto const text {
+			value ? CL::StringView("ON") : CL::StringView("OFF"),
+		};
+		GridCell {
+			.ctx = ctx,
+			.pos = {
+				right.x() - ctx.renderer.measure_string(text).x(),
+				right.y(),
+			},
+			.foreground = fg,
+			.cursor_color = accent,
+			.selected = selected,
+		}
+		    .text(text);
+	}
+};
+
+struct ConfigField {
+	GridEditor editor;
+
+	void update(InputManager const &input, ConfigValue &entry, int component)
+	{
+		if (auto byte { entry.value.get<u8>() }; byte)
+			ByteField::update(editor, input, *byte,
+			    *entry.default_value.get<u8>(), entry.min, entry.max);
+		else if (auto color { entry.value.get<CL::Color<>>() }; color)
+			ColorField::update(editor, input, *color,
+			    *entry.default_value.get<CL::Color<>>(), component);
+		else if (auto flag { entry.value.get<bool>() }; flag)
+			BoolField::update(
+			    editor, input, *flag, *entry.default_value.get<bool>());
+	}
+
+	void draw(ScreenContext &ctx, ConfigValue const &entry, float y,
+	    bool active, int component) const
+	{
+		smath::Vec2 const right { 304, y };
+		if (auto byte { entry.value.get<u8>() }; byte)
+			ByteField::draw(ctx, right, *byte, active);
+		else if (auto color { entry.value.get<CL::Color<>>() }; color)
+			ColorField::draw(ctx, right, *color, active, component);
+		else if (auto flag { entry.value.get<bool>() }; flag)
+			BoolField::draw(ctx, right, *flag, active);
+	}
+};
+
+struct ConfigPage : Screen {
+	struct Row {
+		CL::String name, key;
+		bool section;
+	};
+
+	CL::String path;
+	int selected { }, component { }, scroll { };
+	CL::TreeMap<CL::String, int> section_rows;
+	ConfigField field;
+
+	virtual auto rows(ScreenContext &ctx) -> CL::ArrayList<Row> = 0;
+	virtual auto value(ScreenContext &ctx, CL::String const &key)
+	    -> CL::Option<ConfigValue &> = 0;
+	virtual auto root_path() const -> CL::String { return ""; }
+
+	void tick(ScreenContext &ctx) override
+	{
+		auto items { rows(ctx) };
+		if (items.is_empty())
+			return;
+		if (selected >= static_cast<int>(items.size()))
+			selected = static_cast<int>(items.size()) - 1;
+
+		auto const &input { ctx.input };
+		if (!input.held(&InputState::mod) && !input.held(&InputState::enter)) {
+			if (input.repeated(&InputState::up) && selected > 0)
+				--selected;
+			if (input.repeated(&InputState::down)
+			    && selected + 1 < static_cast<int>(items.size()))
+				++selected;
+
+			auto &row { items[selected] };
+			auto setting {
+				row.section ? CL::Option<ConfigValue &> { }
+				            : value(ctx, row.key),
+			};
+			bool const color_row {
+				setting && setting->value.get<CL::Color<>>(),
+			};
+
+			if (row.section && input.pressed(&InputState::right)) {
+				section_rows.insert_or_replace(path, selected);
+				path = row.key;
+				auto saved { section_rows.get(path) };
+				selected = saved ? *saved : 0;
+				scroll = 0;
+				items = rows(ctx);
+			} else if (input.pressed(&InputState::left)
+			    && (!color_row || component == 0) && path != root_path()) {
+				section_rows.insert_or_replace(path, selected);
+				usize pos { path.size() };
+				while (pos > 0 && path.data()[pos - 1] != '/')
+					--pos;
+				path = CL::String(
+				    CL::StringView(path.data(), pos ? pos - 1 : 0));
+				auto saved { section_rows.get(path) };
+				selected = saved ? *saved : 0;
+				scroll = 0;
+				items = rows(ctx);
+			} else if (color_row) {
+				if (input.pressed(&InputState::right) && component < 2)
+					++component;
+				if (input.pressed(&InputState::left) && component > 0)
+					--component;
+			}
+		}
+
+		if (items.is_empty())
+			return;
+		if (selected >= static_cast<int>(items.size()))
+			selected = static_cast<int>(items.size()) - 1;
+
+		auto &row { items[selected] };
+		if (auto setting {
+		        row.section ? CL::Option<ConfigValue &> { }
+		                    : value(ctx, row.key),
+		    };
+		    setting) {
+			field.update(input, *setting, component);
+		}
+
+		constexpr int visible { 17 };
+		if (selected < scroll)
+			scroll = selected;
+		if (selected >= scroll + visible)
+			scroll = selected - visible + 1;
+
+		auto const fg {
+			ctx.config.get_color(InterfaceConfig::foreground).unwrap()
+		};
+		auto const accent {
+			ctx.config.get_color(InterfaceConfig::primary_accent).unwrap()
+		};
+
+		for (int i = scroll;
+		    i < static_cast<int>(items.size()) && i < scroll + visible; ++i) {
+			auto const &item { items[i] };
+			float const y { 40.f + 12.f * (i - scroll) };
+			bool const active { i == selected };
+			draw_text(ctx, CL::StringView(item.name.data(), item.name.size()),
+			    { 16, y }, active ? accent : fg);
+
+			if (item.section) {
+				draw_text(ctx, "->", { 288, y }, active ? accent : fg);
+				continue;
+			}
+			auto setting { value(ctx, item.key) };
+			if (!setting)
+				continue;
+
+			field.draw(ctx, *setting, y, active, component);
+		}
+	}
+};
+
+export struct SettingsScreen final : ConfigPage {
+	SettingsScreen() { path = root_path(); }
+
+	auto root_path() const -> CL::String override { return "core"; }
+	auto name() const -> CL::StringView override { return "Settings"; }
+	auto shorthand() const -> char override { return 'F'; }
+
+	auto rows(ScreenContext &ctx) -> CL::ArrayList<Row> override
+	{
+		CL::ArrayList<Row> result;
+
+		for (auto const &[key, label] : ctx.config.get_labels().iter()) {
+			auto const k { key.view() };
+			if (k.size() <= path.size() || !k.starts_with(path.view())
+			    || k.data()[path.size()] != '/')
+				continue;
+
+			usize start { path.size() + 1 }, end { start };
+			while (end < k.size() && k.data()[end] != '/')
+				++end;
+
+			if (end < k.size()) {
+				CL::String section { k.substring(0, end) };
+				bool found { false };
+				for (auto const &r : result.iter())
+					if (r.key == section)
+						found = true;
+				if (!found) {
+					CL::String name { k.substring(start, end - start) };
+					if (name.size() && name.data()[0] >= 'a'
+					    && name.data()[0] <= 'z')
+						name.data()[0] -= 'a' - 'A';
+					result.push(
+					    Row { CL::move(name), CL::move(section), true });
+				}
+			} else
+				result.push(Row { label, key, false });
+		}
+
+		return result;
+	}
+
+	auto value(ScreenContext &ctx, CL::String const &key)
+	    -> CL::Option<ConfigValue &> override
+	{
+		return ctx.config.get_value(key);
+	}
+};
+
+export struct ProjectScreen final : ConfigPage {
 	auto name() const -> CL::StringView override { return "Project"; }
 	auto shorthand() const -> char override { return 'J'; }
+
+	auto rows(ScreenContext &ctx) -> CL::ArrayList<Row> override
+	{
+		CL::ArrayList<Row> result;
+		for (auto const &[key, label] :
+		    ctx.data.project_config.get_labels().iter())
+			result.push(Row { label, key, false });
+		return result;
+	}
+
+	auto value(ScreenContext &ctx, CL::String const &key)
+	    -> CL::Option<ConfigValue &> override
+	{
+		return ctx.data.project_config.get_value(key);
+	}
 };
 
 export struct ScaleScreen final : Screen {

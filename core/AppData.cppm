@@ -1,6 +1,7 @@
 export module HexKit:AppData;
 
 import CommonLib;
+import :Config;
 
 export namespace HexKit {
 
@@ -43,12 +44,11 @@ struct PhraseStep : PatternStep {
 
 struct Instrument {
 	TableId table;
-	u8 volume { 0xff };
-	u8 pan { 0x80 };
-	CL::Array<u8, 4> modulation { empty_value, empty_value, empty_value, empty_value };
 };
 
 struct AppData {
+	AppData() { project_config.register_byte("tempo", "Tempo", 120, 1, 255); }
+
 	static constexpr int song_rows { 16 };
 	static constexpr int tracks { 8 };
 	static constexpr int pattern_rows { 16 };
@@ -62,22 +62,7 @@ struct AppData {
 	CL::Array<Phrase, 256> phrases { };
 	CL::Array<Table, 256> tables { };
 	CL::Array<Instrument, 256> instruments { };
-	CL::Array<u8, pattern_rows> groove { 6, 6, empty_value, empty_value,
-		empty_value, empty_value, empty_value, empty_value, empty_value, empty_value,
-		empty_value, empty_value, empty_value, empty_value, empty_value, empty_value };
-	CL::Array<u8, 12> scale_offsets { };
-	CL::Array<u8, tracks> track_volumes {
-		0xff,
-		0xff,
-		0xff,
-		0xff,
-		0xff,
-		0xff,
-		0xff,
-		0xff,
-	};
-	CL::Array<u8, 3> effect_levels { };
-	u8 tempo { 128 };
+	ConfigStore project_config;
 };
 
 }
