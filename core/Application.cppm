@@ -44,6 +44,8 @@ struct Application {
 		    "Play indicator color", CL::Color(0x10b600ffu));
 		m_config.register_bool(
 		    InterfaceConfig::cursor_animations, "Cursor animations", true);
+		m_config.register_bool(
+		    InterfaceConfig::page_animations, "Page animations", true);
 		m_config.register_bool("core/note_preview", "Note preview", true);
 		m_config.register_byte(
 		    "core/master_volume", "Master volume", 100, 0, 100);
@@ -198,7 +200,6 @@ private:
 		if (m_data.project_action == Action::New) {
 			m_renderer.draw_string(ctx.palette.foreground, font,
 			    "Discard current project?", { 16, 40 });
-			m_data.status_hint = "Enter: new project  Alt: cancel";
 			if (m_input.pressed(&InputState::alt)) {
 				m_data.project_action = Action::None;
 				m_data.project_message = "New project cancelled";
@@ -214,7 +215,6 @@ private:
 			auto const filename { CL::format("{}.prj", name.view()) };
 			m_renderer.draw_string(
 			    ctx.palette.accent, font, filename.view(), { 16, 56 });
-			m_data.status_hint = "Enter: overwrite  Alt: cancel";
 
 			if (m_input.pressed(&InputState::alt)) {
 				m_confirm_overwrite = false;

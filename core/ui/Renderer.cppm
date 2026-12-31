@@ -45,6 +45,35 @@ struct Renderer {
 		return m_dt > 0.f ? 1.f / m_dt : 0.f;
 	}
 
+	auto framebuffer() noexcept -> Framebuffer const & { return work_fb(); }
+
+	void slide_page(Framebuffer const &outgoing, int dx, int dy) noexcept
+	{
+		constexpr int top { 32 }, bottom { SCREEN_H - 24 };
+		auto const incoming { work_fb() };
+		auto &destination { work_fb() };
+		int const old_dx { dx > 0 ? dx - SCREEN_W : dx + SCREEN_W };
+		int const old_dy { dy > 0 ? dy - (bottom - top) : dy + (bottom - top) };
+
+		for (int y { top }; y < bottom; ++y) {
+			for (int x { }; x < SCREEN_W; ++x) {
+				int const source_x { x - dx }, source_y { y - dy };
+				if (source_x >= 0 && source_x < SCREEN_W && source_y >= top
+				    && source_y < bottom) {
+					destination[y * SCREEN_W + x]
+					    = incoming[source_y * SCREEN_W + source_x];
+				} else {
+					int const old_x { x - (dx ? old_dx : 0) };
+					int const old_y { y - (dy ? old_dy : 0) };
+					if (old_x >= 0 && old_x < SCREEN_W && old_y >= top
+					    && old_y < bottom)
+						destination[y * SCREEN_W + x]
+						    = outgoing[old_y * SCREEN_W + old_x];
+				}
+			}
+		}
+	}
+
 	/// @brief Clear the framebuffer with a color.
 	void clear(CL::Color<> const color) noexcept
 	{

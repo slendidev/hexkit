@@ -841,8 +841,7 @@ export struct InstrumentScreen final : Screen {
 						else
 							ctx.data.status_hint
 							    = CL::format("{}: {}", def.name, formatted);
-					} else if (!layout.fixed_grid)
-						ctx.data.status_hint = "Enter + arrows: choose";
+					}
 				}
 			}
 		}
@@ -854,7 +853,7 @@ export struct InstrumentScreen final : Screen {
 		selection_outline.draw(ctx);
 		if (importer.load && m_row == 0 && !m_preset_button && !import_result)
 			ctx.data.status_hint
-			    = CL::format("{} voice {}: Mod+Enter+Up/Down; Alt+Enter import",
+			    = CL::format("{} voice {}",
 			        importer.description, m_import_index + 1);
 		if (m_row == 4 && parameter >= 0 && parameter < count) {
 			auto const &def { instrument.parameters.definition(parameter) };

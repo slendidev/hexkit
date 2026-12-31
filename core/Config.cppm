@@ -13,7 +13,10 @@ inline constexpr char primary_accent[] { "core/interface/primary_accent" };
 inline constexpr char secondary_accent[] { "core/interface/secondary_accent" };
 inline constexpr char play_indicator[] { "core/interface/play_indicator" };
 inline constexpr char cursor_animations[] {
-	"core/interface/99_cursor_animations"
+	"core/interface/50_cursor_animations"
+};
+inline constexpr char page_animations[] {
+	"core/interface/50_page_animations",
 };
 
 }

@@ -5,6 +5,7 @@ import smath;
 
 import :AppData;
 import :Backend;
+import :Config;
 import :Font;
 import :InputManager;
 import :Renderer;
@@ -83,9 +84,51 @@ public:
 
 	void tick(ScreenContext &ctx)
 	{
-		ctx.data.sidebar_hidden = false;
+		auto const previous { m_active };
+		auto const draw_page { update(ctx) };
 		if (!m_active.entry)
 			return;
+
+		if (previous.entry != m_active.entry) {
+			m_outgoing_page = m_last_page;
+			m_transition_started = ctx.t;
+			m_transition_x = (m_active.column > previous.column)
+			    - (m_active.column < previous.column);
+			m_transition_y
+			    = (m_active.row > previous.row) - (m_active.row < previous.row);
+			if (m_transition_x)
+				m_transition_y = 0;
+			m_transitioning = m_has_page;
+			ctx.cursor_animation.positioned = false;
+			ctx.cursor_animation.selection_visible = false;
+		}
+
+		if (draw_page)
+			m_active.entry->screen->tick(ctx);
+
+		if (!ctx.config.get_bool(InterfaceConfig::page_animations).unwrap())
+			m_transitioning = false;
+
+		if (m_transitioning) {
+			auto const progress { CL::Math::clamp(
+				(ctx.t - m_transition_started) / .18f, 0.f, 1.f) };
+			auto const remaining { (1.f - progress) * (1.f - progress)
+				* (1.f - progress) };
+			ctx.renderer.slide_page(m_outgoing_page,
+			    static_cast<int>(m_transition_x * SCREEN_W * remaining),
+			    static_cast<int>(m_transition_y * (SCREEN_H - 56) * remaining));
+			m_transitioning = progress < 1.f;
+		}
+
+		m_last_page = ctx.renderer.framebuffer();
+		m_has_page = true;
+	}
+
+	auto update(ScreenContext &ctx) -> bool
+	{
+		ctx.data.sidebar_hidden = false;
+		if (!m_active.entry)
+			return false;
 
 		auto &screen { *m_active.entry->screen };
 		if (ctx.input.pressed(&InputState::enter)
@@ -103,7 +146,7 @@ public:
 
 				if (auto *id { m_active.entry->screen->instrument_focus() })
 					*id = *selected;
-				return;
+				return false;
 			}
 		}
 
@@ -142,8 +185,7 @@ public:
 				}
 			}
 		}
-
-		m_active.entry->screen->tick(ctx);
+		return true;
 	}
 
 	void draw_meter(Renderer &renderer, smath::Vec2 origin, float left_level,
@@ -500,5 +542,9 @@ private:
 	CL::ArrayList<CL::Box<Entry>> m_screens;
 	CL::ArrayList<Frame> m_history;
 	Frame m_active { };
+	Renderer::Framebuffer m_last_page { }, m_outgoing_page { };
+	float m_transition_started { };
+	int m_transition_x { }, m_transition_y { };
+	bool m_has_page { }, m_transitioning { };
 };
 }
