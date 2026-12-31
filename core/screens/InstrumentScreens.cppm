@@ -1,0 +1,860 @@
+export module HexKit:InstrumentScreens;
+
+import CommonLib;
+import smath;
+
+import :AppData;
+import :Backend;
+import :Config;
+import :Font;
+import :InputManager;
+import :Instruments;
+import :Renderer;
+import :Screen;
+import :Sample;
+import :Grid;
+
+namespace HexKit {
+
+constexpr Column table_columns[] {
+	{ "TRANS", 48 },
+	{ "VOL", 32 },
+	{ "FX1", 24 },
+	{ "", 24 },
+	{ "FX2", 24 },
+	{ "", 24 },
+	{ "FX3", 24 },
+	{ "", 24 },
+};
+
+export struct InstrumentScreen final : Screen {
+	using EnterArg = InstrumentId;
+
+	auto name() const -> CL::StringView override { return "Instrument"; }
+
+	auto shorthand() const -> char override { return 'I'; }
+
+	auto instrument_focus() -> InstrumentId * override { return &m_id; }
+	auto is_instrument_editor() const -> bool override { return true; }
+	auto identifier() const -> CL::Option<u8> override { return m_id.value; }
+
+	void enter(InstrumentId id) { m_id = id; }
+
+	auto selected_instrument(AppData const &) const -> CL::Option<InstrumentId>
+	{
+		return m_id;
+	}
+
+	void tick(ScreenContext &ctx) override
+	{
+		auto &instrument { ctx.data.project.instruments[m_id.value] };
+		if (ctx.data.file_picker_completed) {
+			if (ctx.data.file_picker_accepted) {
+				SampleData sample;
+				if (load_wav(ctx.data.file_picker_path.view(), sample)) {
+					instrument.sample_path = ctx.data.file_picker_path;
+					sample.generation = instrument.sample.generation + 1;
+					instrument.sample = CL::move(sample);
+				} else
+					ctx.data.status_hint = CL::String("Failed to load sample");
+			}
+
+			ctx.data.file_picker_completed = false;
+		}
+
+		auto const &input { ctx.input };
+		struct Layout final : InstrumentEditor {
+			Layout(ScreenContext &context, ParameterStore const &values)
+			    : ctx(context)
+			    , parameters(values)
+			{
+			}
+
+			void parameter_header(usize index) override
+			{
+				header_parameter = static_cast<int>(index);
+			}
+
+			void sample_file_header() override { file = true; }
+			void parameter_columns(usize index) override
+			{
+				first = static_cast<int>(index);
+			}
+
+			auto drawing() const -> bool override { return render_custom; }
+
+			auto value(usize index) const -> u8 override
+			{
+				return parameters.get(index);
+			}
+
+			void text(CL::StringView text, float x, float y) override
+			{
+				if (render_custom)
+					draw_text(ctx, text, { x, y }, ctx.palette.foreground);
+			}
+
+			void bar(u8 value, u8 min, u8 max, float x, float y,
+			    float width) override
+			{
+				if (!render_custom || max <= min || width <= 0)
+					return;
+
+				auto const muted { ctx.palette.muted };
+				ctx.renderer.draw_rectangle_outline(
+				    muted, { x, y }, { width, 8 });
+				float const amount {
+					float(CL::Math::clamp(value, min, max) - min) / (max - min),
+				};
+				if (width > 2)
+					ctx.renderer.draw_rectangle(ctx.palette.accent,
+					    { x + 1, y + 1 }, { (width - 2) * amount, 6 });
+			}
+			ScreenContext &ctx;
+			ParameterStore const &parameters;
+			bool render_custom { };
+			int header_parameter { -1 };
+			int first { };
+			bool file { };
+		} layout(ctx, instrument.parameters);
+		ctx.data.instrument_types[instrument.type].edit(layout);
+		int const count { static_cast<int>(instrument.parameters.size()) };
+		int const first { layout.first };
+		int const columns_height { (count - first + 1) / 2 };
+		int const max_row { 4 + columns_height };
+
+		if (!input.held(&InputState::mod) && !input.held(&InputState::enter)
+		    && !input.held(&InputState::alt)) {
+			if (input.repeated(&InputState::up) && m_row > 0)
+				--m_row;
+			if (input.repeated(&InputState::down) && m_row < max_row)
+				++m_row;
+			if (m_row == 1) {
+				if (input.repeated(&InputState::left) && m_character > 0)
+					--m_character;
+				if (input.repeated(&InputState::right) && m_character < 11)
+					++m_character;
+			} else if (m_row >= 5) {
+				if (input.repeated(&InputState::left))
+					m_column = 0;
+				if (input.repeated(&InputState::right))
+					m_column = 1;
+			}
+		}
+
+		if (m_row > max_row)
+			m_row = max_row;
+		constexpr int visible_parameter_rows { 11 };
+		if (m_row >= 5) {
+			int const selected_row { m_row - 5 };
+			if (selected_row < m_parameter_scroll)
+				m_parameter_scroll = selected_row;
+			if (selected_row >= m_parameter_scroll + visible_parameter_rows)
+				m_parameter_scroll = selected_row - visible_parameter_rows + 1;
+		}
+
+		if (columns_height <= visible_parameter_rows)
+			m_parameter_scroll = 0;
+		int parameter {
+			m_row >= 5 ? first + (m_row - 5) + m_column * columns_height : -1,
+		};
+		if (parameter >= count) {
+			m_column = 0;
+			parameter = first + m_row - 5;
+		}
+
+		if (m_row == 0 && input.held(&InputState::enter)) {
+			int type { static_cast<int>(instrument.type) };
+			if (input.repeated(&InputState::left))
+				--type;
+			if (input.repeated(&InputState::right))
+				++type;
+			int const types {
+				static_cast<int>(ctx.data.instrument_types.size()),
+			};
+			type = (type + types) % types;
+			if (static_cast<usize>(type) != instrument.type) {
+				instrument.type = type;
+				m_parameter_scroll = 0;
+				instrument.parameters.reset(
+				    ctx.data.instrument_types[type].parameters);
+				return;
+			}
+		} else if (m_row == 1 && input.held(&InputState::enter)) {
+			char chars[12];
+
+			for (int i { 0 }; i < 12; ++i)
+				chars[i] = i < static_cast<int>(instrument.name.size())
+				    ? instrument.name.data()[i]
+				    : ' ';
+			int value { chars[m_character] };
+			if (input.repeated(&InputState::up)
+			    || input.repeated(&InputState::right))
+				++value;
+			if (input.repeated(&InputState::down)
+			    || input.repeated(&InputState::left))
+				--value;
+			if (GridEditor::reset_pressed(input))
+				value = ' ';
+			if (value < 32)
+				value = 126;
+			if (value > 126)
+				value = 32;
+			chars[m_character] = static_cast<char>(value);
+			int length { 12 };
+
+			while (length && chars[length - 1] == ' ')
+				--length;
+			instrument.name
+			    = CL::FixedString<12>(CL::StringView(chars, length));
+		} else if (m_row == 2) {
+			m_editor.update_bool(input, instrument.transpose, true);
+		} else if (m_row == 3) {
+			m_editor.update(
+			    input, 0, instrument.table_tick,
+			    [&](u8 v) { instrument.table_tick = v; },
+			    [&] { instrument.table_tick = 1; });
+		} else {
+			if (m_row == 4 && layout.file && input.pressed(&InputState::enter)
+			    && !input.held(&InputState::mod)) {
+				ctx.data.file_picker_title = "Select WAV";
+				ctx.data.file_picker_extension = ".wav";
+				ctx.data.file_picker_initial_directory = CL::Path(".");
+				ctx.data.file_picker_requested = true;
+			}
+
+			if (m_row == 4 && layout.header_parameter >= 0)
+				parameter = layout.header_parameter;
+			if (parameter >= 0 && parameter < count) {
+				auto const &def { instrument.parameters.definition(parameter) };
+				m_editor.update(
+				    input, 0, instrument.parameters.get(parameter),
+				    [&](u8 v) { instrument.parameters.set(parameter, v); },
+				    [&] { instrument.parameters.reset_value(parameter); },
+				    def.max, def.min);
+			}
+		}
+
+		auto const fg { ctx.palette.foreground };
+		auto const muted { ctx.palette.muted };
+		auto line {
+			[&](CL::StringView label, CL::StringView text, int row, float x,
+			    float y) {
+			    draw_text(ctx, label, { x, y }, fg);
+			    GridCell { ctx, { x + 80, y }, m_row == row }.text(text);
+			},
+		};
+
+		auto const &type { ctx.data.instrument_types[instrument.type] };
+		auto const type_name { CL::format("[{}]", type.name) };
+		line("Instr.:", type_name.view(), 0, 16, 40);
+		draw_text(ctx, "Name:", { 16, 52 }, fg);
+		draw_text(ctx, "[", { 96, 52 }, fg);
+		draw_text(ctx, "]", { 200, 52 }, fg);
+
+		for (int i { 0 }; i < 12; ++i) {
+			char c {
+				i < static_cast<int>(instrument.name.size())
+				    ? instrument.name.data()[i]
+				    : '-',
+			};
+			GridCell { ctx, { 104.f + 8.f * i, 52 },
+				m_row == 1 && m_character == i }
+			    .text(CL::StringView(&c, 1),
+			        i >= static_cast<int>(instrument.name.size()));
+		}
+
+		line("Transp:", instrument.transpose ? "ON" : "OFF", 2, 16, 64);
+		auto const speed { CL::format("{:02X}", instrument.table_tick) };
+		line("Tbl. Tic:", speed.view(), 3, 144, 64);
+		if (m_row == 3) {
+			u8 const tic { instrument.table_tick };
+			if (tic == 0)
+				ctx.data.status_hint = "Table: advance on trigger";
+			else if (tic <= 0xfb)
+				ctx.data.status_hint
+				    = CL::format("Table: every {} tick(s)", tic);
+			else if (tic == 0xfc)
+				ctx.data.status_hint = "Table: select row by octave";
+			else if (tic == 0xfd)
+				ctx.data.status_hint = "Table: select row by velocity";
+			else if (tic == 0xfe)
+				ctx.data.status_hint = "Table: select row by note";
+			else
+				ctx.data.status_hint = "Table: advance at 200 Hz";
+		}
+
+		if (layout.header_parameter >= 0) {
+			auto const &definition {
+				instrument.parameters.definition(layout.header_parameter),
+			};
+			auto text {
+				definition.format(
+				    instrument.parameters.get(layout.header_parameter)),
+			};
+			auto const label { CL::format("{}:", definition.name) };
+			line(label.view(), text.view(), 4, 16, 76);
+		} else if (layout.file) {
+			auto const filename { instrument.sample_path.file_name() };
+			auto text { filename ? *filename : CL::StringView("-") };
+			if (text.size() > 25)
+				text = text.substring(0, 25);
+			line("File:", text, 4, 16, 76);
+		}
+
+		m_parameter_field.alignment = FieldAlignment::Left;
+		m_parameter_field.value_gap = 8;
+
+		for (int i { first }; i < count; ++i) {
+			int const position { i - first };
+			int const column { position / columns_height };
+			int const row { position % columns_height };
+			if (row < m_parameter_scroll
+			    || row >= m_parameter_scroll + visible_parameter_rows)
+				continue;
+
+			float const x { 16.f + 136.f * column };
+			float const y { 100.f + 12.f * (row - m_parameter_scroll) };
+			auto const &def { instrument.parameters.definition(i) };
+			draw_text(ctx, def.short_name.view(), { x, y }, muted);
+			bool const selected { m_row == row + 5 && m_column == column };
+			if (selected) {
+				auto const formatter { def.format };
+				auto value { instrument.parameters.get(i) };
+				auto name { def.name };
+				m_parameter_field.hint
+				    = CL::Function<CL::String(CL::StringView) const>(
+				        [formatter, value, name](CL::StringView) {
+					        return CL::format("{}: {}", name, formatter(value));
+				        });
+			}
+
+			m_parameter_field.draw(
+			    ctx, { x + 32, y }, instrument.parameters.get(i), selected);
+		}
+
+		layout.render_custom = true;
+		ctx.data.instrument_types[instrument.type].edit(layout);
+		if (m_row == 4 && parameter >= 0 && parameter < count) {
+			auto const &def { instrument.parameters.definition(parameter) };
+			auto const formatted { def.format(
+				instrument.parameters.get(parameter)) };
+			ctx.data.status_hint = CL::format("{}: {}", def.name, formatted);
+		}
+	}
+
+private:
+	InstrumentId m_id;
+	int m_row { }, m_column { }, m_character { }, m_parameter_scroll { };
+	GridEditor m_editor;
+	ByteField m_parameter_field;
+};
+
+export struct TableScreen final : Screen {
+	using EnterArg = InstrumentId;
+	auto name() const -> CL::StringView override { return "Table"; }
+
+	auto shorthand() const -> char override { return 'T'; }
+
+	auto instrument_focus() -> InstrumentId * override { return &m_id; }
+	auto identifier() const -> CL::Option<u8> override { return m_id.value; }
+
+	void enter(InstrumentId id)
+	{
+		m_id = id;
+		m_cursor = { };
+	}
+
+	auto selected_instrument(AppData const &) const -> CL::Option<InstrumentId>
+	{
+		return m_id;
+	}
+
+	void tick(ScreenContext &ctx) override
+	{
+		auto &instrument { ctx.data.project.instruments[m_id.value] };
+		auto &table { instrument.table };
+		int const previous_column { m_cursor.column };
+		m_cursor.update(ctx.input, ProjectData::pattern_rows + 1, 8);
+		if (m_cursor.row == ProjectData::pattern_rows) {
+			if (m_cursor.column < 2)
+				m_cursor.column = 2;
+			if (m_cursor.column & 1)
+				m_cursor.column += previous_column > m_cursor.column ? -1 : 1;
+			if (m_cursor.column > 6)
+				m_cursor.column = 6;
+			int const fx { (m_cursor.column - 2) / 2 };
+			auto &rate { instrument.table_fx_rates[fx] };
+			m_editor.update(
+			    ctx.input, m_cursor.column, rate,
+			    [&](u8 value) { rate = value; }, [&] { rate = 1; }, 255, 1);
+			ctx.data.status_hint
+			    = CL::format("FX{} rate: {} ticks", fx + 1, rate);
+		} else {
+			auto &step { table[m_cursor.row] };
+			int const column { m_cursor.column };
+			if (column >= 2) {
+				auto const &effect { step.effects[(column - 2) / 2] };
+				if (effect.id == effect_hop) {
+					ctx.data.status_hint
+					    = CL::format("HOP: FX column jumps to row {:X}",
+					        effect.parameter & 15);
+				} else if (effect.id == effect_tho) {
+					ctx.data.status_hint
+					    = CL::format("THO: all columns jump to row {:X}",
+					        effect.parameter & 15);
+				} else if (effect.id == effect_volume) {
+					ctx.data.status_hint = "VOL: set voice volume";
+				} else {
+					ctx.data.status_hint = "FX codes: 00 VOL, 01 HOP, 02 THO";
+				}
+			}
+
+			int max_value { 255 };
+			if (column == 1)
+				max_value = 127;
+			else if (column >= 2 && column % 2 == 0)
+				max_value = 254;
+
+			CL::Option<u8> current;
+			if (column == 0) {
+				current = step.transpose_set ? CL::Option<u8> { step.transpose }
+				                             : CL::Option<u8> { };
+			} else if (column == 1) {
+				current = step.volume == empty_value
+				    ? CL::Option<u8> { }
+				    : CL::Option<u8> { step.volume };
+			} else {
+				auto const &effect { step.effects[(column - 2) / 2] };
+				if (effect.id != empty_value)
+					current
+					    = (column - 2) % 2 == 0 ? effect.id : effect.parameter;
+			}
+
+			m_editor.update(
+			    ctx.input, column, current,
+			    [&](u8 value) {
+				    if (column == 0) {
+					    step.transpose = value;
+					    step.transpose_set = true;
+				    } else if (column == 1)
+					    step.volume = value;
+				    else {
+					    auto &effect { step.effects[(column - 2) / 2] };
+					    if ((column - 2) % 2 == 0)
+						    effect.id = value;
+					    else if (effect.id != empty_value)
+						    effect.parameter = value;
+				    }
+			    },
+			    [&] {
+				    if (column == 0)
+					    step.transpose_set = false;
+				    else if (column == 1)
+					    step.volume = empty_value;
+				    else {
+					    auto &effect { step.effects[(column - 2) / 2] };
+					    if ((column - 2) % 2 == 0)
+						    effect = { };
+					    else if (effect.id != empty_value)
+						    effect.parameter = 0;
+				    }
+			    },
+			    max_value);
+		}
+
+		draw_grid(
+		    ctx, m_cursor, table_columns, ProjectData::pattern_rows + 1,
+		    [&](int row, int col, GridCell cell) {
+			    if (row == ProjectData::pattern_rows) {
+				    if (col >= 2 && !(col & 1))
+					    cell.byte(instrument.table_fx_rates[(col - 2) / 2]);
+				    return;
+			    }
+
+			    auto const &item { table[row] };
+			    if (ctx.data.playing
+			        && (col == 0 || (col >= 2 && !(col & 1)))) {
+				    for (auto const &head : ctx.data.playheads.iter()) {
+					    bool matching_row {
+						    col == 0 ? head.table_row == row
+						             : head.table_fx_rows[(col - 2) / 2] == row,
+					    };
+					    if (head.table_active
+					        && head.table_instrument.value == m_id.value
+					        && matching_row) {
+						    ctx.renderer.draw_glyph(ctx.palette.play_indicator,
+						        ctx.font, U'▸',
+						        { cell.pos.x() - 8, cell.pos.y() });
+						    break;
+					    }
+				    }
+			    }
+
+			    if (col == 0) {
+				    cell.byte(item.transpose_set
+				            ? CL::Option<u8> { item.transpose }
+				            : CL::Option<u8> { });
+			    } else if (col == 1) {
+				    cell.byte(item.volume == empty_value
+				            ? CL::Option<u8> { }
+				            : CL::Option<u8> { item.volume });
+			    } else {
+				    auto const &effect { item.effects[(col - 2) / 2] };
+				    if ((col - 2) % 2 == 0) {
+					    cell.effect_name(effect);
+				    } else {
+					    cell.byte(effect.id != empty_value ? effect.parameter
+					                                       : u8 { 0 });
+				    }
+			    }
+		    },
+		    0, true, false, true);
+	}
+
+private:
+	InstrumentId m_id;
+	Cursor m_cursor;
+	GridEditor m_editor { .last = { 0, 0x7f } };
+};
+
+export struct InstrumentModsScreen final : Screen {
+	using EnterArg = InstrumentId;
+
+	auto name() const -> CL::StringView override { return "Instrument Mods"; }
+	auto shorthand() const -> char override { return 'M'; }
+	auto instrument_focus() -> InstrumentId * override { return &m_id; }
+	auto identifier() const -> CL::Option<u8> override { return m_id.value; }
+	void enter(InstrumentId id) { m_id = id; }
+	auto selected_instrument(AppData const &) const -> CL::Option<InstrumentId>
+	{
+		return m_id;
+	}
+
+	void tick(ScreenContext &ctx) override
+	{
+		auto &mods { ctx.data.project.instruments[m_id.value].mods };
+		m_cursor.update(ctx.input, 4, 7);
+		struct Field {
+			CL::StringView label;
+			u8 *value;
+			u8 limit;
+			u8 initial;
+		};
+		auto fields = [](InstrumentMod &m, Field(&f)[7]) {
+			f[0] = { "MOD", &m.type, 6, 0 };
+			if (!m.type)
+				return 1;
+
+			f[1] = { "DEST", &m.target, 10, 0 };
+			f[2] = { "AMT", &m.depth, 255, 255 };
+
+			switch (static_cast<ModType>(m.type)) {
+			case ModType::Ahd:
+			case ModType::Trig:
+				f[3] = { "ATK", &m.attack, 255, 0 };
+				f[4] = { "HOLD", &m.hold, 255, 0 };
+				f[5] = { "DEC", &m.decay, 255, 24 };
+				if (m.type == 5) {
+					f[6] = { "SRC", &m.source, 135, 0 };
+					return 7;
+				}
+
+				return 6;
+			case ModType::Adsr:
+				f[3] = { "ATK", &m.attack, 255, 0 };
+				f[4] = { "DEC", &m.decay, 255, 24 };
+				f[5] = { "SUS", &m.sustain, 255, 192 };
+				f[6] = { "REL", &m.release, 255, 24 };
+				return 7;
+			case ModType::Drum:
+				f[3] = { "PEAK", &m.peak, 255, 16 };
+				f[4] = { "BODY", &m.hold, 255, 0 };
+				f[5] = { "DEC", &m.decay, 255, 24 };
+				return 6;
+			case ModType::Lfo:
+				f[3] = { "OSC", &m.oscillator, 19, 0 };
+				f[4] = { "TRIG", &m.trigger, 3, 1 };
+				f[5] = { "FREQ", &m.frequency, 255, 4 };
+				return 6;
+			case ModType::Tracking:
+				f[2] = { "SRC", &m.source, 2, 0 };
+				f[3] = { "LVAL", &m.low, 127, 0 };
+				f[4] = { "HVAL", &m.high, 127, 127 };
+				return 5;
+			default:
+				return 1;
+			}
+		};
+		auto &mod { mods[m_cursor.row] };
+		Field selected[7] { };
+		int count { fields(mod, selected) };
+		m_cursor.column = CL::Math::min(m_cursor.column, count - 1);
+		auto field { selected[m_cursor.column] };
+		m_editor.update(
+		    ctx.input, m_cursor.column, *field.value,
+		    [&](u8 value) {
+			    if (field.value == &mod.type && value != mod.type) {
+				    mod = { };
+				    mod.type = value;
+			    } else
+				    *field.value = value;
+		    },
+		    [&] { *field.value = field.initial; }, field.limit, 0,
+		    field.limit < 20 ? 1 : 16);
+		if (ctx.input.held(&InputState::mod)) {
+			if (ctx.input.pressed(&InputState::alt))
+				m_copy = mod;
+			if (ctx.input.pressed(&InputState::enter) && m_copy)
+				mod = *m_copy;
+		}
+
+		constexpr CL::StringView types[] {
+			"OFF",
+			"AHD",
+			"ADSR",
+			"DRUM",
+			"LFO",
+			"TRIG",
+			"TRAK",
+		};
+		constexpr CL::StringView targets[] {
+			"VOL",
+			"PAN",
+			"CUT",
+			"RES",
+			"DRY",
+			"CHO",
+			"DLY",
+			"REV",
+			"MAMT",
+			"MRAT",
+			"MBTH",
+		};
+		constexpr CL::StringView shapes[] {
+			"TRI",
+			"SIN",
+			"R DN",
+			"R UP",
+			"E DN",
+			"E UP",
+			"S DN",
+			"S UP",
+			"RAND",
+			"DRNK",
+			"TRIT",
+			"SINT",
+			"RDT",
+			"RUT",
+			"EDT",
+			"EUT",
+			"SDT",
+			"SUT",
+			"RNDT",
+			"DRKT",
+		};
+		constexpr CL::StringView triggers[] { "FREE", "RTRG", "HOLD", "ONCE" };
+		constexpr CL::StringView sources[] { "NOTE", "VEL", "TAKE" };
+
+		for (int row { }; row < 4; ++row) {
+			auto &slot { mods[row] };
+			Field f[7] { };
+			int const n { fields(slot, f) };
+			float const y { 40.f + row * 42.f };
+
+			for (int c { }; c < n; ++c) {
+				float const x { 8.f + c * 44.f };
+				auto const v { *f[c].value };
+				draw_text(ctx, f[c].label, { x, y }, ctx.palette.muted);
+				GridCell cell {
+					ctx,
+					{ x, y + 12 },
+					m_cursor.row == row && m_cursor.column == c,
+				};
+				if (c == 0)
+					cell.text(types[v]);
+				else if (c == 1)
+					cell.text(targets[v]);
+				else if (f[c].value == &slot.oscillator)
+					cell.text(shapes[v]);
+				else if (f[c].value == &slot.trigger)
+					cell.text(triggers[v]);
+				else if (slot.type == 6 && f[c].value == &slot.source)
+					cell.text(sources[v]);
+				else
+					cell.byte(v);
+			}
+		}
+
+		count = fields(mod, selected);
+		m_cursor.column = CL::Math::min(m_cursor.column, count - 1);
+		field = selected[m_cursor.column];
+		auto value { *field.value };
+		double const tick_ms {
+			60000.0
+			    / (ticks_per_beat
+			        * ctx.data.project.project_config.get_byte("tempo")
+			            .unwrap()),
+		};
+		auto rounded
+		    = [](double n) { return static_cast<int>(n + (n < 0 ? -.5 : .5)); };
+		auto &hint { ctx.data.status_hint };
+		if (field.value == &mod.attack || field.value == &mod.hold
+		    || field.value == &mod.decay || field.value == &mod.release) {
+			hint = CL::format("{}: {} ticks / {} ms", field.label, value,
+			    rounded(value * tick_ms));
+		} else if (field.value == &mod.frequency) {
+			int const units { CL::Math::max(1, int(value)) };
+			double const period {
+				units * (mod.oscillator >= 10 ? 1 : ticks_per_row) * tick_ms,
+			};
+			int const centihz { rounded(100000.0 / period) };
+			hint = CL::format("{} ms / {}.{:02} Hz", rounded(period),
+			    centihz / 100, centihz % 100);
+		} else if (field.value == &mod.peak) {
+			hint = CL::format("Peak: {} ms / {}% duck",
+			    rounded(((value & 15) + 1) * tick_ms / 4),
+			    rounded((value >> 4) * 100.0 / 15));
+		} else if (field.value == &mod.depth) {
+			bool const bipolar { mod.type == 4 || mod.type == 5 };
+			hint = CL::format("Amount: {}%",
+			    rounded(bipolar ? (int(value) - 128) * 100.0 / 128
+			                    : value * 100.0 / 255));
+		} else if (field.value == &mod.sustain) {
+			hint = CL::format(
+			    "Sustain: {}% of amount", rounded(value * 100.0 / 255));
+		} else if (field.value == &mod.source) {
+			if (mod.type == 5) {
+				if (value < 128)
+					hint = CL::format("Trigger: instrument {:02X}", value);
+				else
+					hint = CL::format("Trigger: track {}", int(value) - 127);
+			} else {
+				constexpr CL::StringView descriptions[] {
+					"Track MIDI note",
+					"Track note velocity",
+					"Velocity replaces volume response",
+				};
+				hint = CL::String(descriptions[value]);
+			}
+		} else if (field.value == &mod.low || field.value == &mod.high) {
+			hint = CL::format("{}: {} {}", field.label,
+			    mod.source ? "velocity" : "MIDI note", value);
+		} else if (field.value == &mod.trigger) {
+			constexpr CL::StringView descriptions[] {
+				"Free: loop without note reset",
+				"Retrig: restart on trigger",
+				"Hold: stop at end of cycle",
+				"Once: return to start after cycle",
+			};
+			hint = CL::String(descriptions[value]);
+		} else if (field.value == &mod.oscillator) {
+			constexpr CL::StringView descriptions[] {
+				"Triangle",
+				"Sine",
+				"Ramp down",
+				"Ramp up",
+				"Exponential down",
+				"Exponential up",
+				"Square down",
+				"Square up",
+				"Random",
+				"Drunk",
+			};
+			hint = CL::format("{} / {} rate", descriptions[value % 10],
+			    value >= 10 ? "tick" : "step");
+		} else if (field.value == &mod.target) {
+			if (value >= 8)
+				hint = CL::format(
+				    "{}: mod {}", targets[value], (m_cursor.row + 1) % 4 + 1);
+
+			else
+				hint = CL::format("Destination: {}", targets[value]);
+		} else {
+			constexpr CL::StringView descriptions[] {
+				"Disabled",
+				"Attack / hold / decay",
+				"Attack / decay / sustain / release",
+				"Drum transient envelope",
+				"Tempo-synced oscillator",
+				"External trigger envelope",
+				"Note or velocity tracking",
+			};
+			hint = CL::String(descriptions[value]);
+		}
+	}
+
+private:
+	InstrumentId m_id;
+	Cursor m_cursor;
+	GridEditor m_editor;
+	CL::Option<InstrumentMod> m_copy;
+};
+
+export struct InstrumentPoolScreen final : Screen {
+	using EnterArg = InstrumentId;
+	void enter(InstrumentId id) { m_selected = id.value; }
+	auto pool_selection() const -> CL::Option<InstrumentId> override
+	{
+		return InstrumentId { static_cast<u8>(m_selected) };
+	}
+
+	auto name() const -> CL::StringView override { return "Instrument Pool"; }
+
+	auto shorthand() const -> char override { return 'U'; }
+
+	auto selected_instrument(AppData const &) const -> CL::Option<InstrumentId>
+	{
+		return InstrumentId { static_cast<u8>(m_selected) };
+	}
+
+	void tick(ScreenContext &ctx) override
+	{
+		if (!ctx.input.held(&InputState::mod)
+		    && !ctx.input.held(&InputState::enter)) {
+			if (ctx.input.repeated(&InputState::up) && m_selected > 0)
+				--m_selected;
+			if (ctx.input.repeated(&InputState::down) && m_selected < 254)
+				++m_selected;
+		}
+
+		constexpr int visible { 17 };
+		if (m_selected < m_scroll)
+			m_scroll = m_selected;
+		if (m_selected >= m_scroll + visible)
+			m_scroll = m_selected - visible + 1;
+		auto const fg { ctx.palette.foreground };
+		auto const muted { ctx.palette.muted };
+		auto const accent { ctx.palette.accent };
+
+		for (int row { m_scroll }; row < 255 && row < m_scroll + visible;
+		    ++row) {
+			auto const &instrument { ctx.data.project.instruments[row] };
+			auto const &type { ctx.data.instrument_types[instrument.type] };
+			float const y { 40.f + 12.f * (row - m_scroll) };
+			bool const active { row == m_selected };
+			GridCell { ctx, { 16, y }, false, active ? accent : fg }.byte(
+			    static_cast<u8>(row));
+			auto const display {
+				instrument.name.is_empty() ? CL::StringView("------------")
+				                           : instrument.name.view(),
+			};
+			auto name_color { active ? accent : fg };
+			if (instrument.name.is_empty())
+				name_color = muted;
+			draw_text(ctx, display, { 48, y }, name_color);
+			draw_text(
+			    ctx, type.name.view(), { 184, y }, active ? accent : muted);
+		}
+
+		auto const &selected { ctx.data.project.instruments[m_selected] };
+		ctx.data.status_hint = selected.name.is_empty()
+		    ? CL::String("Unnamed instrument")
+		    : CL::String(selected.name.view());
+	}
+
+private:
+	int m_selected { }, m_scroll { };
+};
+
+}
