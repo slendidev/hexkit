@@ -42,6 +42,8 @@ struct Application {
 		    "Secondary accent color", CL::Color(0x7e9ab8ffu));
 		m_config.register_color(InterfaceConfig::play_indicator,
 		    "Play indicator color", CL::Color(0x10b600ffu));
+		m_config.register_bool(
+		    InterfaceConfig::cursor_animations, "Cursor animations", true);
 		m_config.register_bool("core/note_preview", "Note preview", true);
 		m_config.register_byte(
 		    "core/master_volume", "Master volume", 100, 0, 100);
@@ -157,6 +159,7 @@ struct Application {
 				clipboard,
 			};
 			m_renderer.clear(ctx.palette.background);
+			cursor_animation.drawn_this_frame = false;
 			m_data.status_hint = "";
 			if (m_confirm_overwrite || m_data.project_action == Action::New)
 				confirm_project_action(ctx, now_ns);
@@ -175,6 +178,7 @@ struct Application {
 			} else
 				tick_tracker(ctx);
 
+			cursor_animation.positioned = cursor_animation.drawn_this_frame;
 			fill_audio();
 			m_renderer.draw_string(ctx.palette.muted, font,
 			    m_data.status_hint.view(), { 16, 252 });

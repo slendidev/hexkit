@@ -60,9 +60,31 @@ struct SelectionOutline {
 
 	void draw(ScreenContext &ctx) const
 	{
-		if (visible)
-			ctx.renderer.draw_rectangle_outline(ctx.palette.accent,
-			    { left, top }, { right - left, bottom - top });
+		auto &animation { ctx.cursor_animation };
+		if (!visible) {
+			animation.selection_visible = false;
+			return;
+		}
+
+		if (!animation.selection_visible) {
+			animation.selection_min = { left, top };
+			animation.selection_max = { right, bottom };
+			animation.selection_visible = true;
+		}
+
+		auto const blend { ctx.cursor_animation_blend() };
+		animation.selection_min.x()
+		    += (left - animation.selection_min.x()) * blend;
+		animation.selection_min.y()
+		    += (top - animation.selection_min.y()) * blend;
+		animation.selection_max.x()
+		    += (right - animation.selection_max.x()) * blend;
+		animation.selection_max.y()
+		    += (bottom - animation.selection_max.y()) * blend;
+		ctx.renderer.draw_rectangle_outline(ctx.palette.accent,
+		    animation.selection_min,
+		    { animation.selection_max.x() - animation.selection_min.x(),
+		        animation.selection_max.y() - animation.selection_min.y() });
 	}
 };
 

@@ -12,6 +12,9 @@ inline constexpr char muted_foreground[] { "core/interface/muted_foreground" };
 inline constexpr char primary_accent[] { "core/interface/primary_accent" };
 inline constexpr char secondary_accent[] { "core/interface/secondary_accent" };
 inline constexpr char play_indicator[] { "core/interface/play_indicator" };
+inline constexpr char cursor_animations[] {
+	"core/interface/99_cursor_animations"
+};
 
 }
 
@@ -84,6 +87,14 @@ struct ConfigStore {
 		if (!value)
 			return { };
 		return *value->value.get<CL::Color<>>();
+	}
+
+	CL::Option<bool> get_bool(CL::String const &k) const
+	{
+		auto value { m_store.get(k) };
+		if (!value)
+			return { };
+		return *value->value.get<bool>();
 	}
 
 	CL::Option<CL::Pair<u32, u32>> get_min_max(CL::String const k) const

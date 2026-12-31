@@ -148,35 +148,39 @@ export struct SettingsScreen final : ConfigPage {
 	{
 		CL::ArrayList<Row> result;
 
-		for (auto const &[key, label] : ctx.config.get_labels().iter()) {
-			auto const k { key.view() };
-			if (k.size() <= path.size() || !k.starts_with(path.view())
-			    || k.data()[path.size()] != '/')
-				continue;
+		for (int numbered { 0 }; numbered < 2; ++numbered)
+			for (auto const &[key, label] : ctx.config.get_labels().iter()) {
+				auto const k { key.view() };
+				if (k.size() <= path.size() + 1 || !k.starts_with(path.view())
+				    || k.data()[path.size()] != '/')
+					continue;
+				auto const first { k.data()[path.size() + 1] };
+				if ((first >= '0' && first <= '9') != (numbered == 1))
+					continue;
 
-			usize start { path.size() + 1 }, end { start };
+				usize start { path.size() + 1 }, end { start };
 
-			while (end < k.size() && k.data()[end] != '/')
-				++end;
+				while (end < k.size() && k.data()[end] != '/')
+					++end;
 
-			if (end < k.size()) {
-				CL::String section { k.substring(0, end) };
-				bool found { false };
+				if (end < k.size()) {
+					CL::String section { k.substring(0, end) };
+					bool found { false };
 
-				for (auto const &r : result.iter())
-					if (r.key == section)
-						found = true;
-				if (!found) {
-					CL::String name { k.substring(start, end - start) };
-					if (name.size() && name.data()[0] >= 'a'
-					    && name.data()[0] <= 'z')
-						name.data()[0] -= 'a' - 'A';
-					result.push(
-					    Row { CL::move(name), CL::move(section), true });
-				}
-			} else
-				result.push(Row { label, key, false });
-		}
+					for (auto const &r : result.iter())
+						if (r.key == section)
+							found = true;
+					if (!found) {
+						CL::String name { k.substring(start, end - start) };
+						if (name.size() && name.data()[0] >= 'a'
+						    && name.data()[0] <= 'z')
+							name.data()[0] -= 'a' - 'A';
+						result.push(
+						    Row { CL::move(name), CL::move(section), true });
+					}
+				} else
+					result.push(Row { label, key, false });
+			}
 
 		return result;
 	}
@@ -400,7 +404,8 @@ export struct MixerScreen final : Screen {
 
 			for (int r { }; r < 8; ++r) {
 				bool const selected_cell { row == r && cursor.column == col };
-				GridCell const cell { ctx, { x, 124.f + r * 12.f }, selected_cell };
+				GridCell const cell { ctx, { x, 124.f + r * 12.f },
+					selected_cell };
 				if (r < 6)
 					cell.byte(channel.*controls[r]);
 				else {
