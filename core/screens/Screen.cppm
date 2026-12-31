@@ -22,14 +22,25 @@ struct ScreenPalette {
 	    , secondary { config.get_color(InterfaceConfig::secondary_accent)
 		        .unwrap() }
 	    , background { config.get_color(InterfaceConfig::background).unwrap() }
-	    , play_indicator { config.get_color(InterfaceConfig::play_indicator)
-		        .unwrap() } { }
+	    , play_indicator {
+		    config.get_color(InterfaceConfig::play_indicator).unwrap()
+	    }
+	{
+	}
 };
 
 struct CursorAnimation {
 	smath::Vec2 position { };
 	float moved_at { };
 	bool positioned { };
+};
+
+struct GridClipboard {
+	struct Cell {
+		u8 value { }, extra { }, kind { };
+	};
+	Cell cells[256][32] { };
+	int rows { }, columns { };
 };
 
 struct ScreenContext {
@@ -40,12 +51,10 @@ struct ScreenContext {
 	ConfigStore &config;
 	float t { };
 	CursorAnimation &cursor_animation;
+	GridClipboard &clipboard;
 	ScreenPalette palette { config };
 
-	void refresh_palette()
-	{
-		palette = ScreenPalette { config };
-	}
+	void refresh_palette() { palette = ScreenPalette { config }; }
 
 	void draw_cursor(smath::Vec2 pos, smath::Vec2 size) const
 	{
@@ -57,9 +66,9 @@ struct ScreenContext {
 			cursor_animation.positioned = true;
 		}
 
-		auto const fade_time { input.held(&InputState::enter)
-		        ? 0.f
-		        : t - cursor_animation.moved_at };
+		auto const fade_time {
+			input.held(&InputState::enter) ? 0.f : t - cursor_animation.moved_at
+		};
 		auto const cursor_color {
 			palette.accent.fade(0.75f + 0.25f * CL::Math::cos(fade_time * 3.f)),
 		};
@@ -70,10 +79,12 @@ struct ScreenContext {
 			float const x { side == 0 ? left : right };
 			float const outer { x + side * 2 };
 			renderer.put_line(cursor_color, { x, top }, { x + 2, top });
-			renderer.put_line(cursor_color, { outer, top + 1 }, { outer, top + 2 });
+			renderer.put_line(
+			    cursor_color, { outer, top + 1 }, { outer, top + 2 });
 			renderer.put_line(
 			    cursor_color, { x, bottom + 2 }, { x + 2, bottom + 2 });
-			renderer.put_line(cursor_color, { outer, bottom }, { outer, bottom + 1 });
+			renderer.put_line(
+			    cursor_color, { outer, bottom }, { outer, bottom + 1 });
 		}
 	}
 };

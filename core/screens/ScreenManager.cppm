@@ -126,7 +126,8 @@ public:
 		}
 
 		if (ctx.input.held(&InputState::mod)
-		    && !ctx.input.held(&InputState::enter)) {
+		    && !ctx.input.held(&InputState::enter)
+		    && !ctx.input.held(&InputState::alt)) {
 			static constexpr CL::Array<bool InputState::*, 4> buttons {
 				&InputState::up,
 				&InputState::down,

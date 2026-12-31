@@ -345,7 +345,8 @@ export struct InstrumentScreen final : Screen {
 								break;
 							}
 						}
-						if (!found && direction < 0)
+						if (!found && direction < 0
+						    && m_selection.mode == SelectionMode::None)
 							m_row = 3;
 					}
 				}
@@ -372,7 +373,8 @@ export struct InstrumentScreen final : Screen {
 					int next { m_row - 1 };
 					while (next >= 4 && !has_row(next))
 						--next;
-					m_row = next;
+					if (next >= 5 || m_selection.mode == SelectionMode::None)
+						m_row = next;
 				}
 				if (input.repeated(&InputState::down) && m_row < max_row) {
 					int next { m_row + 1 };
@@ -418,7 +420,8 @@ export struct InstrumentScreen final : Screen {
 		} else {
 			if (!input.held(&InputState::mod) && !input.held(&InputState::enter)
 			    && !input.held(&InputState::alt)) {
-				if (input.repeated(&InputState::up) && m_row > 0)
+				if (input.repeated(&InputState::up) && m_row > 0
+				    && (m_row > 5 || m_selection.mode == SelectionMode::None))
 					--m_row;
 				if (input.repeated(&InputState::down) && m_row < max_row)
 					++m_row;
@@ -474,8 +477,80 @@ export struct InstrumentScreen final : Screen {
 			}
 		}
 
-		if (page_switched) {
-			// The page shortcut must not also edit the selected value.
+		if (m_row >= 5) {
+			int selection_rows { CL::Math::min(max_row - 4, 256) };
+			int selection_columns { layout.custom ? 1 : 2 };
+			if (layout.custom)
+				for (auto const &cell : layout.cells.iter())
+					selection_columns
+					    = CL::Math::max(selection_columns, cell.column + 1);
+			selection_columns = CL::Math::min(selection_columns, 32);
+			Cursor selection_cursor { .row = m_row - 5, .column = m_column };
+			auto find_cell { [&](int row,
+				                 int column) -> Layout::TrackerCell const * {
+				for (auto const &cell : layout.cells.iter())
+					if (cell.row == row && cell.column == column)
+						return &cell;
+				return nullptr;
+			} };
+			m_selection.update(
+			    ctx, selection_cursor, selection_rows, selection_columns,
+			    [&](int row, int column) -> GridClipboard::Cell {
+				    if (layout.custom) {
+					    auto const *cell { find_cell(row, column) };
+					    if (!cell)
+						    return { };
+					    if (cell->parameter >= 0)
+						    return { .value
+							    = instrument.parameters.get(cell->parameter),
+							    .kind = 14 };
+					    if (cell->apply)
+						    return { .value = cell->choice, .kind = 15 };
+					    return { };
+				    }
+				    int const index { first + row + column * columns_height };
+				    if (index >= count)
+					    return { };
+				    return { .value = instrument.parameters.get(index),
+					    .kind = 14 };
+			    },
+			    [&](int row, int column, GridClipboard::Cell value) {
+				    int index { first + row + column * columns_height };
+				    if (layout.custom) {
+					    auto const *cell { find_cell(row, column) };
+					    if (!cell)
+						    return;
+					    if (cell->parameter < 0) {
+						    if (cell->apply)
+							    cell->apply(instrument.parameters,
+							        CL::Math::min(value.value, cell->maximum));
+						    return;
+					    }
+					    index = cell->parameter;
+				    }
+				    auto const &def { instrument.parameters.definition(index) };
+				    instrument.parameters.set(
+				        index, CL::Math::clamp(value.value, def.min, def.max));
+			    },
+			    [&](int row, int column) {
+				    int index { first + row + column * columns_height };
+				    if (layout.custom) {
+					    auto const *cell { find_cell(row, column) };
+					    if (!cell || cell->parameter < 0)
+						    return;
+					    index = cell->parameter;
+				    }
+				    if (index >= 0 && index < count)
+					    instrument.parameters.reset_value(index);
+			    },
+			    false);
+		} else {
+			m_selection.mode = SelectionMode::None;
+		}
+
+		if (page_switched || m_selection.mode != SelectionMode::None) {
+			// Selection and page shortcuts must not also edit the selected
+			// value.
 		} else if (m_row == 0 && m_preset_button) {
 			if (input.pressed(&InputState::enter)
 			    && !input.held(&InputState::mod)
@@ -657,6 +732,7 @@ export struct InstrumentScreen final : Screen {
 
 		m_parameter_field.alignment = FieldAlignment::Left;
 		m_parameter_field.value_gap = 8;
+		SelectionOutline selection_outline;
 
 		constexpr int visible_parameter_rows { 11 };
 		for (int i { first }; !layout.custom && i < count; ++i) {
@@ -672,6 +748,9 @@ export struct InstrumentScreen final : Screen {
 			auto const &def { instrument.parameters.definition(i) };
 			draw_text(ctx, def.short_name.view(), { x, y }, muted);
 			bool const selected { m_row == row + 5 && m_column == column };
+			if (m_selection.contains(row, column,
+			        Cursor { .row = m_row - 5, .column = m_column }))
+				selection_outline.include({ x + 30, y - 2 }, { 20, 12 });
 			if (selected) {
 				auto const formatter { def.format };
 				auto value { instrument.parameters.get(i) };
@@ -696,8 +775,9 @@ export struct InstrumentScreen final : Screen {
 				        });
 			}
 
-			m_parameter_field.draw(
-			    ctx, { x + 32, y }, instrument.parameters.get(i), selected);
+			m_parameter_field.draw(ctx, { x + 32, y },
+			    instrument.parameters.get(i),
+			    selected && m_selection.mode == SelectionMode::None);
 		}
 
 		if (layout.custom) {
@@ -719,6 +799,19 @@ export struct InstrumentScreen final : Screen {
 				u8 const value { cell.parameter >= 0
 					    ? instrument.parameters.get(cell.parameter)
 					    : cell.choice };
+				if (m_selection.contains(cell.row, cell.column,
+				        Cursor { .row = m_row - 5, .column = m_column })) {
+					float width { 16 };
+					if (cell.formatter) {
+						auto const formatted { cell.formatter(value) };
+						width
+						    = ctx.renderer.measure_string(formatted.view()).x();
+					}
+					selection_outline.include(
+					    { 14.f + cell.x,
+					        82.f + 10.f * (cell.row - m_parameter_scroll) },
+					    { width + 4, 12 });
+				}
 				CL::Option<CL::Color<>> color;
 				if (cell.style == EditorCellStyle::Feedback)
 					color = ctx.palette.secondary;
@@ -727,7 +820,8 @@ export struct InstrumentScreen final : Screen {
 				GridCell display { ctx,
 					{ 16.f + cell.x,
 					    84.f + 10.f * (cell.row - m_parameter_scroll) },
-					selected, color };
+					selected && m_selection.mode == SelectionMode::None,
+					color };
 				if (cell.formatter) {
 					auto const formatted { cell.formatter(value) };
 					display.text(formatted.view(), inactive);
@@ -757,6 +851,7 @@ export struct InstrumentScreen final : Screen {
 			layout.render_custom = true;
 			ctx.data.instrument_types[instrument.type].edit(layout);
 		}
+		selection_outline.draw(ctx);
 		if (importer.load && m_row == 0 && !m_preset_button && !import_result)
 			ctx.data.status_hint
 			    = CL::format("{} voice {}: Mod+Enter+Up/Down; Alt+Enter import",
@@ -767,6 +862,9 @@ export struct InstrumentScreen final : Screen {
 				instrument.parameters.get(parameter)) };
 			ctx.data.status_hint = CL::format("{}: {}", def.name, formatted);
 		}
+		if (m_selection.mode != SelectionMode::None)
+			ctx.data.status_hint
+			    = CL::format("Selection: {}", m_selection.name());
 	}
 
 private:
@@ -776,6 +874,7 @@ private:
 	unsigned m_import_index { };
 	bool m_preset_button { };
 	GridEditor m_editor;
+	GridSelection m_selection;
 	ByteField m_parameter_field;
 };
 
@@ -792,6 +891,7 @@ export struct TableScreen final : Screen {
 	{
 		m_id = id;
 		m_cursor = { };
+		m_selection.mode = SelectionMode::None;
 	}
 
 	auto selected_instrument(AppData const &) const -> CL::Option<InstrumentId>
@@ -804,7 +904,68 @@ export struct TableScreen final : Screen {
 		auto &instrument { ctx.data.project.instruments[m_id.value] };
 		auto &table { instrument.table };
 		int const previous_column { m_cursor.column };
-		m_cursor.update(ctx.input, ProjectData::pattern_rows + 1, 8);
+		m_selection.update(
+		    ctx, m_cursor, ProjectData::pattern_rows + 1, 8,
+		    [&](int row, int column) -> GridClipboard::Cell {
+			    if (row == ProjectData::pattern_rows) {
+				    if (column < 2 || (column & 1))
+					    return { };
+				    return { .value
+					    = instrument.table_fx_rates[(column - 2) / 2],
+					    .kind = 13 };
+			    }
+			    auto const &step { table[row] };
+			    if (column == 0)
+				    return { .value = step.transpose,
+					    .extra = static_cast<u8>(step.transpose_set),
+					    .kind = 9 };
+			    if (column == 1)
+				    return { .value = step.volume, .kind = 10 };
+			    auto const &effect { step.effects[(column - 2) / 2] };
+			    return { .value
+				    = (column - 2) % 2 == 0 ? effect.id : effect.parameter,
+				    .kind = static_cast<u8>(7 + (column - 2) % 2) };
+		    },
+		    [&](int row, int column, GridClipboard::Cell cell) {
+			    if (row == ProjectData::pattern_rows) {
+				    instrument.table_fx_rates[(column - 2) / 2] = cell.value;
+				    return;
+			    }
+			    auto &step { table[row] };
+			    if (column == 0) {
+				    step.transpose = cell.value;
+				    step.transpose_set = cell.extra;
+			    } else if (column == 1)
+				    step.volume = cell.value;
+			    else {
+				    auto &effect { step.effects[(column - 2) / 2] };
+				    if ((column - 2) % 2 == 0)
+					    effect.id = cell.value;
+				    else
+					    effect.parameter = cell.value;
+			    }
+		    },
+		    [&](int row, int column) {
+			    if (row == ProjectData::pattern_rows) {
+				    if (column >= 2 && !(column & 1))
+					    instrument.table_fx_rates[(column - 2) / 2] = 1;
+				    return;
+			    }
+			    auto &step { table[row] };
+			    if (column == 0)
+				    step.transpose_set = false;
+			    else if (column == 1)
+				    step.volume = empty_value;
+			    else {
+				    auto &effect { step.effects[(column - 2) / 2] };
+				    if ((column - 2) % 2 == 0)
+					    effect = { };
+				    else
+					    effect.parameter = 0;
+			    }
+		    });
+		if (m_selection.mode == SelectionMode::None)
+			m_cursor.update(ctx.input, ProjectData::pattern_rows + 1, 8);
 		if (m_cursor.row == ProjectData::pattern_rows) {
 			if (m_cursor.column < 2)
 				m_cursor.column = 2;
@@ -814,9 +975,10 @@ export struct TableScreen final : Screen {
 				m_cursor.column = 6;
 			int const fx { (m_cursor.column - 2) / 2 };
 			auto &rate { instrument.table_fx_rates[fx] };
-			m_editor.update(
-			    ctx.input, m_cursor.column, rate,
-			    [&](u8 value) { rate = value; }, [&] { rate = 1; }, 255, 1);
+			if (m_selection.mode == SelectionMode::None)
+				m_editor.update(
+				    ctx.input, m_cursor.column, rate,
+				    [&](u8 value) { rate = value; }, [&] { rate = 1; }, 255, 1);
 			ctx.data.status_hint
 			    = CL::format("FX{} rate: {} ticks", fx + 1, rate);
 		} else {
@@ -871,36 +1033,37 @@ export struct TableScreen final : Screen {
 					    = (column - 2) % 2 == 0 ? effect.id : effect.parameter;
 			}
 
-			m_editor.update(
-			    ctx.input, column, current,
-			    [&](u8 value) {
-				    if (column == 0) {
-					    step.transpose = value;
-					    step.transpose_set = true;
-				    } else if (column == 1)
-					    step.volume = value;
-				    else {
-					    auto &effect { step.effects[(column - 2) / 2] };
-					    if ((column - 2) % 2 == 0)
-						    effect.id = value;
-					    else if (effect.id != empty_value)
-						    effect.parameter = value;
-				    }
-			    },
-			    [&] {
-				    if (column == 0)
-					    step.transpose_set = false;
-				    else if (column == 1)
-					    step.volume = empty_value;
-				    else {
-					    auto &effect { step.effects[(column - 2) / 2] };
-					    if ((column - 2) % 2 == 0)
-						    effect = { };
-					    else if (effect.id != empty_value)
-						    effect.parameter = 0;
-				    }
-			    },
-			    max_value);
+			if (m_selection.mode == SelectionMode::None)
+				m_editor.update(
+				    ctx.input, column, current,
+				    [&](u8 value) {
+					    if (column == 0) {
+						    step.transpose = value;
+						    step.transpose_set = true;
+					    } else if (column == 1)
+						    step.volume = value;
+					    else {
+						    auto &effect { step.effects[(column - 2) / 2] };
+						    if ((column - 2) % 2 == 0)
+							    effect.id = value;
+						    else if (effect.id != empty_value)
+							    effect.parameter = value;
+					    }
+				    },
+				    [&] {
+					    if (column == 0)
+						    step.transpose_set = false;
+					    else if (column == 1)
+						    step.volume = empty_value;
+					    else {
+						    auto &effect { step.effects[(column - 2) / 2] };
+						    if ((column - 2) % 2 == 0)
+							    effect = { };
+						    else if (effect.id != empty_value)
+							    effect.parameter = 0;
+					    }
+				    },
+				    max_value);
 		}
 
 		draw_grid(
@@ -949,12 +1112,13 @@ export struct TableScreen final : Screen {
 				    }
 			    }
 		    },
-		    0, true, false, true);
+		    0, true, false, true, &m_selection);
 	}
 
 private:
 	InstrumentId m_id;
 	Cursor m_cursor;
+	GridSelection m_selection;
 	GridEditor m_editor { .last = { 0, 0x7f } };
 };
 

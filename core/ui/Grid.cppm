@@ -35,6 +35,147 @@ struct Cursor {
 	}
 };
 
+enum class SelectionMode { None, Cells, Columns, Rows, Full };
+
+struct SelectionOutline {
+	float left { }, top { }, right { }, bottom { };
+	bool visible { };
+
+	void include(smath::Vec2 pos, smath::Vec2 size)
+	{
+		if (!visible) {
+			left = pos.x();
+			top = pos.y();
+			right = pos.x() + size.x();
+			bottom = pos.y() + size.y();
+			visible = true;
+			return;
+		}
+
+		left = CL::Math::min(left, pos.x());
+		top = CL::Math::min(top, pos.y());
+		right = CL::Math::max(right, pos.x() + size.x());
+		bottom = CL::Math::max(bottom, pos.y() + size.y());
+	}
+
+	void draw(ScreenContext &ctx) const
+	{
+		if (visible)
+			ctx.renderer.draw_rectangle_outline(ctx.palette.accent,
+			    { left, top }, { right - left, bottom - top });
+	}
+};
+
+struct GridSelection {
+	SelectionMode mode { SelectionMode::None };
+	Cursor anchor { };
+	bool copy_pending { };
+
+	auto name() const -> CL::StringView
+	{
+		static constexpr CL::StringView names[] {
+			"None",
+			"Cells",
+			"Columns",
+			"Rows",
+			"Full",
+		};
+		return names[static_cast<int>(mode)];
+	}
+
+	auto contains(int row, int column, Cursor const &cursor) const -> bool
+	{
+		if (mode == SelectionMode::None)
+			return false;
+
+		bool const in_rows { mode == SelectionMode::Columns
+			|| mode == SelectionMode::Full
+			|| (row >= CL::Math::min(anchor.row, cursor.row)
+			    && row <= CL::Math::max(anchor.row, cursor.row)) };
+		bool const in_columns { mode == SelectionMode::Rows
+			|| mode == SelectionMode::Full
+			|| (column >= CL::Math::min(anchor.column, cursor.column)
+			    && column <= CL::Math::max(anchor.column, cursor.column)) };
+		return in_rows && in_columns;
+	}
+
+	void update(ScreenContext &ctx, Cursor &cursor, int rows, int columns,
+	    auto get, auto set, auto clear, bool navigate = true)
+	{
+		auto const &input { ctx.input };
+		if (mode != SelectionMode::None && input.pressed(&InputState::alt)
+		    && !input.held(&InputState::mod) && !input.held(&InputState::enter))
+			copy_pending = true;
+
+		if (input.held(&InputState::mod) && input.held(&InputState::alt)
+		    && (input.pressed(&InputState::mod)
+		        || input.pressed(&InputState::alt))) {
+			mode = static_cast<SelectionMode>((static_cast<int>(mode) + 1) % 5);
+			anchor = cursor;
+			copy_pending = false;
+		} else if (mode != SelectionMode::None && !input.held(&InputState::mod)
+		    && input.held(&InputState::alt) && input.held(&InputState::enter)
+		    && (input.pressed(&InputState::alt)
+		        || input.pressed(&InputState::enter))) {
+			copy_pending = false;
+			for (int row { }; row < rows; ++row)
+				for (int column { }; column < columns; ++column)
+					if (contains(row, column, cursor))
+						clear(row, column);
+		} else if (mode != SelectionMode::None && copy_pending
+		    && input.released(&InputState::alt)) {
+			copy_pending = false;
+			int const first_row { mode == SelectionMode::Columns
+				        || mode == SelectionMode::Full
+				    ? 0
+				    : CL::Math::min(anchor.row, cursor.row) };
+			int const last_row { mode == SelectionMode::Columns
+				        || mode == SelectionMode::Full
+				    ? rows - 1
+				    : CL::Math::max(anchor.row, cursor.row) };
+			int const first_column { mode == SelectionMode::Rows
+				        || mode == SelectionMode::Full
+				    ? 0
+				    : CL::Math::min(anchor.column, cursor.column) };
+			int const last_column { mode == SelectionMode::Rows
+				        || mode == SelectionMode::Full
+				    ? columns - 1
+				    : CL::Math::max(anchor.column, cursor.column) };
+			ctx.clipboard.rows = last_row - first_row + 1;
+			ctx.clipboard.columns = last_column - first_column + 1;
+			for (int row { first_row }; row <= last_row; ++row)
+				for (int column { first_column }; column <= last_column;
+				    ++column)
+					ctx.clipboard.cells[row - first_row][column - first_column]
+					    = get(row, column);
+			mode = SelectionMode::None;
+			ctx.data.status_hint = "Copied selection";
+		} else if (input.held(&InputState::mod)
+		    && input.pressed(&InputState::enter)
+		    && !input.held(&InputState::alt)) {
+			for (int row { };
+			    row < ctx.clipboard.rows && cursor.row + row < rows; ++row)
+				for (int column { }; column < ctx.clipboard.columns
+				    && cursor.column + column < columns;
+				    ++column) {
+					auto const cell { ctx.clipboard.cells[row][column] };
+					if (cell.kind
+					    && cell.kind
+					        == get(cursor.row + row, cursor.column + column)
+					            .kind)
+						set(cursor.row + row, cursor.column + column, cell);
+				}
+			ctx.data.status_hint = "Pasted selection";
+		} else if (mode != SelectionMode::None && navigate) {
+			cursor.update(input, rows, columns);
+		}
+
+		if (mode != SelectionMode::None) {
+			ctx.data.status_hint = CL::format("Selection: {}", name());
+		}
+	}
+};
+
 struct EmptyCellTap {
 	u64 last_ms { };
 	int row { -1 }, column { -1 };
@@ -232,7 +373,8 @@ private:
 template<unsigned N>
 void draw_grid(ScreenContext &ctx, Cursor &cursor, Column const (&columns)[N],
     int rows, auto draw_cell, int first_row = 0, bool phrase_rows = false,
-    bool update_cursor = true, bool rate_row = false)
+    bool update_cursor = true, bool rate_row = false,
+    GridSelection const *selection = nullptr)
 {
 	auto const foreground { ctx.palette.foreground };
 
@@ -241,6 +383,9 @@ void draw_grid(ScreenContext &ctx, Cursor &cursor, Column const (&columns)[N],
 	auto const cursor_color { ctx.palette.accent };
 
 	auto const secondary_color { ctx.palette.secondary };
+	SelectionOutline outline;
+	bool const selecting { selection
+		&& selection->mode != SelectionMode::None };
 
 	if (update_cursor)
 		cursor.update(ctx.input, rows, N);
@@ -268,13 +413,20 @@ void draw_grid(ScreenContext &ctx, Cursor &cursor, Column const (&columns)[N],
 		x = 48;
 
 		for (unsigned column { }; column < N; ++column) {
+			if (selection && selection->contains(row, column, cursor))
+				outline.include(
+				    { x - 2, y - 2 }, { columns[column].width - 2, 12 });
 			bool const selected {
-				cursor.row == row && cursor.column == static_cast<int>(column),
+				!selecting && cursor.row == row
+				    && cursor.column == static_cast<int>(column),
 			};
 			draw_cell(row, column, GridCell { ctx, { x, y }, selected });
 			x += columns[column].width;
 		}
 	}
+	outline.draw(ctx);
+	if (selection && selection->mode != SelectionMode::None)
+		ctx.data.status_hint = CL::format("Selection: {}", selection->name());
 }
 
 export enum class FieldAlignment { Left, Right };
@@ -359,7 +511,8 @@ export struct ColorField : Field {
 			    .text(hex.view());
 		}
 
-		float const swatch { alignment == FieldAlignment::Right ? x - 8 : x + 48 };
+		float const swatch { alignment == FieldAlignment::Right ? x - 8
+			                                                    : x + 48 };
 		ctx.renderer.draw_rectangle(value, { swatch, anchor.y() }, { 8, 8 });
 		ctx.renderer.draw_rectangle_outline(bg.brightness() > 0.5f
 		        ? CL::Color<>::black()

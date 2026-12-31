@@ -41,6 +41,11 @@ struct InputManager {
 		return m_current.*button && !(m_previous.*button);
 	}
 
+	auto released(bool InputState::*button) const noexcept -> bool
+	{
+		return !(m_current.*button) && m_previous.*button;
+	}
+
 	auto repeated(bool InputState::*button) const noexcept -> bool
 	{
 		for (unsigned i { }; i < 4; ++i)

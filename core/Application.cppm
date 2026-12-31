@@ -120,6 +120,7 @@ struct Application {
 		m_data.project.randomize_name(started_ns
 		    ^ static_cast<u64>(CL::time::unix_seconds().unwrap_or(0)));
 		CursorAnimation cursor_animation { };
+		GridClipboard clipboard { };
 
 		while (true) {
 			m_backend->poll_events();
@@ -153,6 +154,7 @@ struct Application {
 				m_config,
 				elapsed,
 				cursor_animation,
+				clipboard,
 			};
 			m_renderer.clear(ctx.palette.background);
 			m_data.status_hint = "";
