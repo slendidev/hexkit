@@ -547,27 +547,18 @@ private:
 			}
 		}
 		if (type_name == "SF2Synth") {
-			if (instrument.sample.soundfont.is_empty()) {
+			if (!instrument.sample.soundfont.get()) {
 				if (m_error.is_empty())
 					m_error = "Load an SF2 file or a saved preset";
 			} else {
-				auto *font { tsf_load_memory(instrument.sample.soundfont.data(),
-					static_cast<int>(instrument.sample.soundfont.size())) };
-				if (!font) {
-					m_error = "Could not read SoundFont programs";
-				} else {
-					int const count { CL::Math::min(
-						256, tsf_get_presetcount(font)) };
-					for (int i { }; i < count; ++i) {
-						auto const *name { tsf_get_presetname(font, i) };
-						auto label { name && *name
-							    ? CL::String(name)
-							    : CL::format("Program {:02X}", i) };
-						m_entries.push(Entry { .name = CL::move(label),
-						    .soundfont = true,
-						    .program = static_cast<u8>(i) });
-					}
-					tsf_close(font);
+				auto const &names { instrument.sample.soundfont_program_names };
+				for (usize i { }; i < names.size(); ++i) {
+					auto label { !names[i].is_empty()
+						    ? CL::String(names[i])
+						    : CL::format("Program {:02X}", i) };
+					m_entries.push(Entry { .name = CL::move(label),
+					    .soundfont = true,
+					    .program = static_cast<u8>(i) });
 				}
 			}
 		}
@@ -629,8 +620,7 @@ private:
 			for (usize i { }; i < current.parameters.size(); ++i)
 				candidate.parameters.set(i, current.parameters.get(i));
 			candidate.parameters.set(0, entry.program);
-			if (!load_soundfont(current.sample_path.view(), candidate.sample))
-				return false;
+			candidate.sample = current.sample;
 			audio.preview_preset(CL::move(candidate), m_id);
 			return true;
 		}

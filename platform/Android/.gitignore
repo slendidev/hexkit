@@ -1,0 +1,12 @@
+.gradle/
+build/
+
+# Eclipse
+.settings/
+.project
+.classpath
+bin/
+
+# IntelliJ IDEA
+.idea/
+*.iml

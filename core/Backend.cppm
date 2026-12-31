@@ -31,6 +31,10 @@ struct Backend {
 	virtual bool init() noexcept = 0;
 	virtual void uninit() noexcept = 0;
 	virtual auto user_data_directory() const -> CL::Path = 0;
+	virtual auto file_manager_directory() const -> CL::Path
+	{
+		return CL::Path(".");
+	}
 
 	virtual void poll_events() noexcept = 0;
 	/// Backend requested application to stop.

@@ -9,7 +9,11 @@ add_compile_options($<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:-Wno-unused-co
 
 set(PLATFORM "SDL" CACHE STRING "Select a platform")
 
-set(_platforms SDL Headless)
+set(_platforms SDL Headless Android)
+
+if(PLATFORM STREQUAL "Android")
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 set_property(CACHE PLATFORM PROPERTY STRINGS ${_platforms})
 
 if(NOT PLATFORM IN_LIST _platforms)

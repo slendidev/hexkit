@@ -101,7 +101,8 @@ export struct InstrumentScreen final : Screen {
 			} else if (GridEditor::reset_pressed(input)) {
 				ctx.data.file_picker_title = CL::String(importer.title);
 				ctx.data.file_picker_extension = CL::String(importer.extension);
-				ctx.data.file_picker_initial_directory = CL::Path(".");
+				ctx.data.file_picker_initial_directory
+				    = ctx.data.file_manager_directory;
 				ctx.data.file_picker_requested = true;
 				return;
 			}
@@ -556,7 +557,8 @@ export struct InstrumentScreen final : Screen {
 				};
 				ctx.data.file_picker_title = sf2 ? "Select SF2" : "Select WAV";
 				ctx.data.file_picker_extension = sf2 ? ".sf2" : ".wav";
-				ctx.data.file_picker_initial_directory = CL::Path(".");
+				ctx.data.file_picker_initial_directory
+				    = ctx.data.file_manager_directory;
 				ctx.data.file_picker_requested = true;
 			}
 
@@ -674,9 +676,22 @@ export struct InstrumentScreen final : Screen {
 				auto const formatter { def.format };
 				auto value { instrument.parameters.get(i) };
 				auto name { def.name };
+				auto program_name { CL::String() };
+				if (i == 0
+				    && ctx.data.instrument_types[instrument.type].name.view()
+				        == "SF2Synth"
+				    && value < instrument.sample.soundfont_program_names.size())
+					program_name = CL::String(
+					    instrument.sample.soundfont_program_names[value]
+					        .view());
 				m_parameter_field.hint
 				    = CL::Function<CL::String(CL::StringView) const>(
-				        [formatter, value, name](CL::StringView) {
+				        [formatter, value, name,
+				            program_name = CL::move(program_name)](
+				            CL::StringView) {
+					        if (!program_name.is_empty())
+						        return CL::format("{}: {} ({})", name,
+						            formatter(value), program_name);
 					        return CL::format("{}: {}", name, formatter(value));
 				        });
 			}

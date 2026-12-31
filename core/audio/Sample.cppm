@@ -74,9 +74,34 @@ static auto wav_seek(void *context, int offset, drwav_seek_origin origin)
 
 export namespace HexKit {
 
+inline CL::Mutex soundfont_mutex;
+
+inline auto copy_soundfont(tsf *font) -> tsf *
+{
+	CL::ScopedMutex lock { soundfont_mutex };
+	return tsf_copy(font);
+}
+
+inline void close_soundfont(tsf *font)
+{
+	CL::ScopedMutex lock { soundfont_mutex };
+	tsf_close(font);
+}
+
+struct Soundfont {
+	explicit Soundfont(tsf *value) : font { value } { }
+	~Soundfont()
+	{
+		if (font)
+			close_soundfont(font);
+	}
+	tsf *font { nullptr };
+};
+
 struct SampleData {
 	CL::ArrayList<float> frames; // Interleaved stereo.
-	CL::ArrayList<char> soundfont;
+	CL::Arc<Soundfont> soundfont;
+	CL::ArrayList<CL::String> soundfont_program_names;
 	u32 sample_rate { };
 	u64 generation { };
 	auto size() const -> usize { return frames.size() / 2; }
@@ -171,24 +196,39 @@ auto load_soundfont(CL::PathView path, SampleData &out) -> bool
 	if (length.is_err() || *length < 12 || *length > 512 * 1024 * 1024
 	    || opened->seek(0).is_err())
 		return false;
-	SampleData sample;
-	if (sample.soundfont.reserve(*length).is_err())
+	CL::ArrayList<char> bytes;
+	if (bytes.reserve(*length).is_err())
 		return false;
-	char buffer[4096];
-	while (sample.soundfont.size() < *length) {
-		auto const count { CL::Math::min<usize>(
-			sizeof(buffer), *length - sample.soundfont.size()) };
-		auto read { opened->read(CL::Span<char>(buffer, count)) };
+	for (usize i { }; i < *length; ++i)
+		bytes.push(0);
+
+	usize offset { };
+	while (offset < *length) {
+		auto read { opened->read(
+		    CL::Span<char>(bytes.data() + offset, *length - offset)) };
 		if (read.is_err() || !*read)
 			return false;
-		for (usize i { }; i < *read; ++i)
-			sample.soundfont.push(buffer[i]);
+		offset += *read;
 	}
-	auto *font { tsf_load_memory(
-		sample.soundfont.data(), static_cast<int>(sample.soundfont.size())) };
+
+	auto *font { tsf_load_memory(bytes.data(), static_cast<int>(*length)) };
 	if (!font)
 		return false;
-	tsf_close(font);
+
+	auto soundfont { CL::Arc<Soundfont>::make(static_cast<tsf *>(nullptr)) };
+	if (soundfont.is_err()) {
+		close_soundfont(font);
+		return false;
+	}
+	soundfont->get()->font = font;
+
+	SampleData sample;
+	sample.soundfont = CL::move(*soundfont);
+	int const count { CL::Math::min(256, tsf_get_presetcount(font)) };
+	for (int i { }; i < count; ++i) {
+		auto const *name { tsf_get_presetname(font, i) };
+		sample.soundfont_program_names.push(CL::String(name ? name : ""));
+	}
 	sample.generation = out.generation + 1;
 	out = CL::move(sample);
 	return true;

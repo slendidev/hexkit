@@ -254,6 +254,7 @@ struct AppData {
 	bool playing { };
 	bool sidebar_hidden { };
 	CL::Path user_data_directory;
+	CL::Path file_manager_directory { "." };
 	bool preset_picker_requested { };
 	InstrumentId preset_picker_instrument;
 	struct NotePreview {

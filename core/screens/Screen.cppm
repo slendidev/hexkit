@@ -49,17 +49,17 @@ struct ScreenContext {
 
 	void draw_cursor(smath::Vec2 pos, smath::Vec2 size) const
 	{
-		float const left { pos.x() - 2 }, right { pos.x() + size.x() };
-		float const top { pos.y() - 2 }, bottom { pos.y() + size.y() };
+		float const left { pos.x() - 3 }, right { pos.x() + size.x() };
+		float const top { pos.y() - 3 }, bottom { pos.y() + size.y() };
 
 		for (int side { }; side < 2; ++side) {
 			float const x { side == 0 ? left : right };
-			float const outer { x + side };
-			renderer.put_line(cursor_color, { x, top }, { x + 1, top });
-			renderer.put_pixel(cursor_color, { outer, top + 1 });
+			float const outer { x + side * 2 };
+			renderer.put_line(cursor_color, { x, top }, { x + 2, top });
+			renderer.put_line(cursor_color, { outer, top + 1 }, { outer, top + 2 });
 			renderer.put_line(
-			    cursor_color, { x, bottom + 1 }, { x + 1, bottom + 1 });
-			renderer.put_pixel(cursor_color, { outer, bottom });
+			    cursor_color, { x, bottom + 2 }, { x + 2, bottom + 2 });
+			renderer.put_line(cursor_color, { outer, bottom }, { outer, bottom + 1 });
 		}
 	}
 };

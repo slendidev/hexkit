@@ -291,7 +291,7 @@ export struct ProjectScreen final : Screen {
 				data.file_picker_extension = ".wav";
 			}
 
-			data.file_picker_initial_directory = CL::Path(".");
+			data.file_picker_initial_directory = data.file_manager_directory;
 			data.file_picker_requested = true;
 			data.project_message = "";
 		}

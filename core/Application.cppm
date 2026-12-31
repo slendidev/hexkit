@@ -114,6 +114,7 @@ struct Application {
 			CL::panic("Failed to initialize the backend");
 
 		m_data.user_data_directory = m_backend->user_data_directory();
+		m_data.file_manager_directory = m_backend->file_manager_directory();
 		Font font(CL::StringView(FONT_DATA, sizeof(FONT_DATA)));
 		auto const started_ns = CL::time::monotonic_now().unwrap().nanoseconds;
 		m_data.project.randomize_name(started_ns

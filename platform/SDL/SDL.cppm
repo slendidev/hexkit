@@ -1,6 +1,9 @@
 module;
 
 #include <SDL3/SDL.h>
+#ifdef __ANDROID__
+#	include <jni.h>
+#endif
 
 export module HexKit.SDL;
 
@@ -14,15 +17,22 @@ namespace {
 struct SDLBackend final : Backend {
 	bool init() noexcept override
 	{
+#ifdef __ANDROID__
+		SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
+#endif
 		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
 			SDL_Log("SDL_Init: %s", SDL_GetError());
 
 			return false;
 		}
 
-		if (!SDL_CreateWindowAndRenderer("hexkit", SCREEN_W * m_scale,
-		        SCREEN_H * m_scale, SDL_WINDOW_RESIZABLE, &m_window,
-		        &m_renderer)) {
+		if (!SDL_CreateWindowAndRenderer("hexkit",
+#ifdef __ANDROID__
+		        SCREEN_W, SCREEN_W * 2,
+#else
+		        SCREEN_W * m_scale, SCREEN_H * m_scale,
+#endif
+		        SDL_WINDOW_RESIZABLE, &m_window, &m_renderer)) {
 			SDL_Log("Window creation: %s", SDL_GetError());
 			SDL_Quit();
 
@@ -30,6 +40,9 @@ struct SDLBackend final : Backend {
 		}
 
 		SDL_SetRenderVSync(m_renderer, 1);
+#ifdef __ANDROID__
+		SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#endif
 
 		m_main_tex = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA8888,
 		    SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
@@ -81,13 +94,50 @@ struct SDLBackend final : Backend {
 
 	auto user_data_directory() const -> CL::Path override
 	{
+#ifdef __ANDROID__
+		auto const *path { SDL_GetAndroidInternalStoragePath() };
+		return path ? CL::Path(CL::PathView(path)) : CL::Path(".");
+#else
 		auto *path { SDL_GetPrefPath("HexKit", "HexKit") };
 		if (!path)
 			return { };
 		CL::Path result { CL::PathView(path) };
 		SDL_free(path);
 		return result;
+#endif
 	}
+
+#ifdef __ANDROID__
+	auto file_manager_directory() const -> CL::Path override
+	{
+		auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+		auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+		if (!env || !activity)
+			return user_data_directory();
+		auto cls = env->GetObjectClass(activity);
+		auto method = env->GetMethodID(
+		    cls, "fileManagerDirectory", "()Ljava/lang/String;");
+		auto value = method
+		    ? static_cast<jstring>(env->CallObjectMethod(activity, method))
+		    : nullptr;
+		if (env->ExceptionCheck()) {
+			env->ExceptionClear();
+			value = nullptr;
+		}
+		auto result = user_data_directory();
+		if (value) {
+			auto chars = env->GetStringUTFChars(value, nullptr);
+			if (chars) {
+				result = CL::Path(CL::PathView(chars));
+				env->ReleaseStringUTFChars(value, chars);
+			}
+			env->DeleteLocalRef(value);
+		}
+		env->DeleteLocalRef(cls);
+		env->DeleteLocalRef(activity);
+		return result;
+	}
+#endif
 
 	void uninit() noexcept override
 	{
@@ -104,6 +154,23 @@ struct SDLBackend final : Backend {
 		SDL_Event event;
 
 		while (SDL_PollEvent(&event)) {
+#ifdef __ANDROID__
+			if (event.type == SDL_EVENT_FINGER_DOWN
+			    || event.type == SDL_EVENT_FINGER_MOTION
+			    || event.type == SDL_EVENT_FINGER_UP
+			    || event.type == SDL_EVENT_FINGER_CANCELED) {
+				touch(event.tfinger,
+				    event.type == SDL_EVENT_FINGER_UP
+				        || event.type == SDL_EVENT_FINGER_CANCELED);
+				continue;
+			}
+			if (event.type == SDL_EVENT_WILL_ENTER_BACKGROUND
+			    || event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+				for (auto &finger : m_fingers)
+					finger.active = false;
+				m_input_state = { };
+			}
+#endif
 			if (event.type == SDL_EVENT_QUIT)
 				m_should_close = true;
 			else if (event.type == SDL_EVENT_KEY_DOWN
@@ -238,7 +305,11 @@ struct SDLBackend final : Backend {
 		SDL_GetCurrentRenderOutputSize(m_renderer, &w, &h);
 
 		float const scale_x { (float)w / SCREEN_W };
+#ifdef __ANDROID__
+		float const scale_y { (float)h * .5f / SCREEN_H };
+#else
 		float const scale_y { (float)h / SCREEN_H };
+#endif
 		float const scale { scale_x < scale_y ? scale_x : scale_y };
 
 		SDL_FRect const src {
@@ -250,7 +321,11 @@ struct SDLBackend final : Backend {
 
 		SDL_FRect const dst {
 			.x = (w - SCREEN_W * scale) * 0.5f,
+#ifdef __ANDROID__
+			.y = (h * .5f - SCREEN_H * scale) * .5f,
+#else
 			.y = (h - SCREEN_H * scale) * 0.5f,
+#endif
 			.w = SCREEN_W * scale,
 			.h = SCREEN_H * scale,
 		};
@@ -258,6 +333,9 @@ struct SDLBackend final : Backend {
 		SDL_SetRenderDrawColor(m_renderer, 0, 0, 0, 255);
 		SDL_RenderClear(m_renderer);
 		SDL_RenderTexture(m_renderer, m_main_tex, &src, &dst);
+#ifdef __ANDROID__
+		draw_controls(w, h);
+#endif
 		SDL_RenderPresent(m_renderer);
 	}
 
@@ -295,6 +373,146 @@ struct SDLBackend final : Backend {
 	}
 
 private:
+#ifdef __ANDROID__
+	struct Control {
+		int col, row;
+		char const *label;
+		bool InputState::*member;
+	};
+
+	static constexpr Control controls[] {
+		{ 1, 0, "U", &InputState::up },
+		{ 2, 0, "A", &InputState::alt },
+		{ 3, 0, "E", &InputState::enter },
+		{ 0, 1, "L", &InputState::left },
+		{ 1, 1, "D", &InputState::down },
+		{ 2, 1, "R", &InputState::right },
+		{ 1, 2, "M", &InputState::mod },
+		{ 2, 2, "P", &InputState::play },
+	};
+
+	struct Finger {
+		SDL_TouchID device;
+		SDL_FingerID id;
+		int button;
+		bool active;
+	};
+
+	Finger m_fingers[16] { };
+
+	static SDL_FRect control_rect(Control const &c, int w, int h)
+	{
+		float cell = w / 4.6f;
+		if (cell > h / 7.f)
+			cell = h / 7.f;
+		float left = (w - cell * 4.f) / 2.f;
+		float top = h * .75f - cell * 1.5f;
+		return { left + c.col * cell + cell * .06f,
+			top + c.row * cell + cell * .06f, cell * .88f, cell * .88f };
+	}
+
+	void touch(SDL_TouchFingerEvent const &event, bool released)
+	{
+		int w = 0, h = 0;
+		SDL_GetCurrentRenderOutputSize(m_renderer, &w, &h);
+		int button = -1;
+		for (int i = 0; i < 8; ++i) {
+			auto r = control_rect(controls[i], w, h);
+			SDL_FPoint point { event.x * w, event.y * h };
+			if (SDL_PointInRectFloat(&point, &r))
+				button = i;
+		}
+
+		Finger *slot = nullptr;
+		for (auto &f : m_fingers)
+			if (f.active && f.device == event.touchID
+			    && f.id == event.fingerID) {
+				slot = &f;
+				break;
+			}
+
+		if (!slot && !released)
+			for (auto &f : m_fingers)
+				if (!f.active) {
+					slot = &f;
+					break;
+				}
+		if (slot)
+			*slot = { event.touchID, event.fingerID, button, !released };
+		for (auto const &c : controls)
+			m_input_state.*c.member = false;
+		for (auto const &f : m_fingers)
+			if (f.active && f.button >= 0)
+				m_input_state.*controls[f.button].member = true;
+	}
+
+	void draw_controls(int w, int h)
+	{
+		for (auto const &c : controls) {
+			auto r = control_rect(c, w, h);
+			bool held = m_input_state.*c.member;
+
+			SDL_SetRenderDrawColor(
+			    m_renderer, held ? 64 : 0, held ? 64 : 0, held ? 64 : 0, 255);
+			SDL_RenderFillRect(m_renderer, &r);
+			SDL_SetRenderDrawColor(m_renderer, 160, 160, 160, 255);
+			SDL_RenderRect(m_renderer, &r);
+			SDL_SetRenderDrawColor(m_renderer, 160, 160, 160, 255);
+
+			auto line = [&](float x1, float y1, float x2, float y2) {
+				SDL_RenderLine(m_renderer, r.x + x1 * r.w, r.y + y1 * r.h,
+				    r.x + x2 * r.w, r.y + y2 * r.h);
+			};
+			auto arrow = [&](float dx, float dy) {
+				line(.5f - dx, .5f - dy, .5f + dx, .5f + dy);
+				line(.5f + dx, .5f + dy, .5f - dy * .65f, .5f + dx * .65f);
+				line(.5f + dx, .5f + dy, .5f + dy * .65f, .5f - dx * .65f);
+			};
+
+			switch (c.label[0]) {
+			case 'U':
+				arrow(0, -.26f);
+				break;
+			case 'D':
+				arrow(0, .26f);
+				break;
+			case 'L':
+				arrow(-.26f, 0);
+				break;
+			case 'R':
+				arrow(.26f, 0);
+				break;
+			case 'A': // Option symbol
+				line(.24f, .30f, .40f, .30f);
+				line(.40f, .30f, .60f, .70f);
+				line(.60f, .70f, .76f, .70f);
+				line(.58f, .30f, .76f, .30f);
+				break;
+			case 'E': // Return arrow
+				line(.74f, .25f, .74f, .60f);
+				line(.74f, .60f, .26f, .60f);
+				line(.26f, .60f, .43f, .43f);
+				line(.26f, .60f, .43f, .77f);
+				break;
+			case 'M': // Shift modifier
+				line(.50f, .23f, .23f, .50f);
+				line(.23f, .50f, .40f, .50f);
+				line(.40f, .50f, .40f, .76f);
+				line(.40f, .76f, .60f, .76f);
+				line(.60f, .76f, .60f, .50f);
+				line(.60f, .50f, .77f, .50f);
+				line(.77f, .50f, .50f, .23f);
+				break;
+			case 'P':
+				line(.34f, .24f, .76f, .50f);
+				line(.76f, .50f, .34f, .76f);
+				line(.34f, .76f, .34f, .24f);
+				break;
+			}
+		}
+	}
+#endif
+
 	bool m_should_close { };
 	InputState m_input_state { };
 
@@ -310,6 +528,11 @@ private:
 
 } // namespace
 
-export void run_sdl() { Application { CL::Box<SDLBackend>() }.run(); }
+export void run_sdl()
+{
+	// SDL's Android worker thread has a much smaller stack than desktop main.
+	CL::Box<Application> app { CL::Box<SDLBackend>() };
+	app->run();
+}
 
 } // namespace HexKit

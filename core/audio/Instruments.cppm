@@ -845,20 +845,19 @@ struct SF2SynthVoice final : InstrumentVoice {
 	~SF2SynthVoice() override
 	{
 		if (m_font)
-			tsf_close(m_font);
+			close_soundfont(m_font);
 	}
 
 	auto trigger(ParameterStore const &p, SampleData const *sample, u8 note,
 	    u32 rate) -> bool override
 	{
-		if (!sample || sample->soundfont.is_empty())
+		if (!sample || !sample->soundfont.get())
 			return false;
 		if (!m_font || m_sample != sample
 		    || m_generation != sample->generation) {
 			if (m_font)
-				tsf_close(m_font);
-			m_font = tsf_load_memory(sample->soundfont.data(),
-			    static_cast<int>(sample->soundfont.size()));
+				close_soundfont(m_font);
+			m_font = copy_soundfont(sample->soundfont->font);
 			m_sample = sample;
 			m_generation = sample->generation;
 		}
