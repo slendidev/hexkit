@@ -10,7 +10,9 @@ target_sources(core PUBLIC
         audio/Sample.cppm
         audio/AudioEngine.cppm
         ui/FilePicker.cppm
+        ui/PresetPicker.cppm
         audio/Instruments.cppm
+        audio/DX7.cppm
         project/AppData.cppm
         project/Project.cppm
         InputManager.cppm

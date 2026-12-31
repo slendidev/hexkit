@@ -83,6 +83,7 @@ public:
 
 	void tick(ScreenContext &ctx)
 	{
+		ctx.data.sidebar_hidden = false;
 		if (!m_active.entry)
 			return;
 
@@ -142,6 +143,32 @@ public:
 		}
 
 		m_active.entry->screen->tick(ctx);
+	}
+
+	void draw_meter(Renderer &renderer, smath::Vec2 origin, float left_level,
+	    float right_level) const
+	{
+		float const levels[] { left_level, right_level };
+		for (int channel { }; channel < 2; ++channel) {
+			for (int segment { }; segment < 12; ++segment) {
+				float const threshold { static_cast<float>(segment + 1)
+					/ 12.f };
+				bool const lit { levels[channel]
+					>= (segment == 11 ? .90f : threshold * threshold) };
+				auto color { CL::Color<>(0x242424ffu) };
+				if (lit) {
+					if (segment < 9)
+						color = CL::Color<>(0x10b600ffu);
+					else if (segment < 11)
+						color = CL::Color<>(0xe8c400ffu);
+					else
+						color = CL::Color<>(0xff3333ffu);
+				}
+				renderer.draw_rectangle(color,
+				    { origin.x() + segment * 3.f, origin.y() + channel * 4.f },
+				    { 2.f, 3.f });
+			}
+		}
 	}
 
 	void draw_title(Renderer &renderer, Font const &font, smath::Vec2 origin,
@@ -259,34 +286,8 @@ public:
 			renderer.draw_rectangle_outline(key_color, pos, { 4, 8 });
 		}
 
-		float const levels[] { left_level, right_level };
-
-		for (int channel { }; channel < 2; ++channel) {
-			for (int segment { }; segment < 12; ++segment) {
-				float const threshold {
-					static_cast<float>(segment + 1) / 12.f,
-				};
-				// Quadratic scale gives quiet signals more visible resolution.
-				bool const lit {
-					levels[channel]
-					    >= (segment == 11 ? .90f : threshold * threshold),
-				};
-				auto color { CL::Color<>(0x242424ffu) };
-				if (lit) {
-					if (segment < 9)
-						color = CL::Color<>(0x10b600ffu);
-					else if (segment < 11)
-						color = CL::Color<>(0xe8c400ffu);
-					else
-						color = CL::Color<>(0xff3333ffu);
-				}
-
-				renderer.draw_rectangle(color,
-				    { keys.x() + segment * 3.f,
-				        keys.y() + 17.f + channel * 4.f },
-				    { 2.f, 3.f });
-			}
-		}
+		draw_meter(
+		    renderer, { keys.x(), keys.y() + 17.f }, left_level, right_level);
 
 		static constexpr char names[] { "CCDDEFFGGAAB" };
 		static constexpr char accidentals[] { "-#-#--#-#-#-" };

@@ -30,6 +30,7 @@ struct Backend {
 
 	virtual bool init() noexcept = 0;
 	virtual void uninit() noexcept = 0;
+	virtual auto user_data_directory() const -> CL::Path = 0;
 
 	virtual void poll_events() noexcept = 0;
 	/// Backend requested application to stop.
@@ -46,6 +47,7 @@ struct Backend {
 	[[nodiscard]]
 	virtual AudioBufferView acquire_audio_buffer() noexcept = 0;
 	virtual void submit_audio(usize frames) noexcept = 0;
+	virtual void discard_queued_audio() noexcept = 0;
 };
 
 } // namespace HexKit

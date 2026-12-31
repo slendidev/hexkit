@@ -8,6 +8,7 @@ import :Backend;
 import :Config;
 import :Font;
 import :FilePicker;
+import :PresetPicker;
 import :Project;
 import :InputManager;
 import :Renderer;
@@ -112,6 +113,7 @@ struct Application {
 		if (!m_backend->init())
 			CL::panic("Failed to initialize the backend");
 
+		m_data.user_data_directory = m_backend->user_data_directory();
 		Font font(CL::StringView(FONT_DATA, sizeof(FONT_DATA)));
 		auto const started_ns = CL::time::monotonic_now().unwrap().nanoseconds;
 		m_data.project.randomize_name(started_ns
@@ -130,7 +132,8 @@ struct Application {
 			};
 			m_input.update(m_backend->input(), elapsed_ns / 1000000);
 			if (!m_confirm_overwrite && m_data.project_action != Action::New
-			    && !m_picker.active() && m_input.pressed(&InputState::play)) {
+			    && !m_picker.active() && !m_preset_picker.active()
+			    && m_input.pressed(&InputState::play)) {
 				auto request { m_screens.playback_request(m_data) };
 				if (m_input.held(&InputState::mod))
 					request.mode = PlaybackMode::Song;
@@ -154,7 +157,17 @@ struct Application {
 				confirm_project_action(ctx, now_ns);
 			else if (m_picker.active())
 				tick_picker(ctx);
-			else
+			else if (m_preset_picker.active()) {
+				bool const was_previewing { m_preset_picker.preview_held() };
+				m_preset_picker.tick(ctx, m_audio);
+				if (was_previewing
+				    && (m_preset_picker.preview_changed()
+				        || !m_preset_picker.active()
+				        || m_input.held(&InputState::alt)))
+					m_backend->discard_queued_audio();
+				if (!m_preset_picker.active())
+					m_audio.stop_preset_preview();
+			} else
 				tick_tracker(ctx);
 
 			fill_audio();
@@ -205,15 +218,21 @@ private:
 
 	void tick_picker(ScreenContext &ctx)
 	{
-		if (m_input.repeated(&InputState::up)
-		    || m_input.repeated(&InputState::down)
-		    || m_input.pressed(&InputState::left)
-		    || m_input.pressed(&InputState::right))
-			m_audio.stop_preview();
+		bool const was_previewing { m_picker.preview_held() };
 		m_picker.tick(ctx);
 		auto const preview { m_picker.take_preview_request() };
+		if (was_previewing
+		    && (!m_picker.preview_held() || !preview.is_empty())) {
+			if (m_picker.active() && !m_input.held(&InputState::play))
+				m_audio.release_preview();
+			else {
+				m_audio.stop_preview();
+				m_backend->discard_queued_audio();
+			}
+		}
 		if (!preview.is_empty() && !m_audio.preview(preview.view()))
-			m_data.status_hint = "Could not load WAV";
+			m_renderer.draw_string(
+			    ctx.palette.muted, ctx.font, "Could not load WAV", { 16, 4 });
 
 		if (m_picker.active())
 			return;
@@ -270,6 +289,11 @@ private:
 	{
 		auto const &font { ctx.font };
 		m_screens.tick(ctx);
+		if (m_data.preset_picker_requested) {
+			m_data.preset_picker_requested = false;
+			m_preset_picker.open(m_data, m_data.preset_picker_instrument);
+			return;
+		}
 		if (m_data.note_preview) {
 			m_audio.preview_note(*m_data.note_preview);
 			m_data.note_preview = { };
@@ -279,14 +303,17 @@ private:
 		    m_renderer, font, { 16, 16 }, ctx.palette.foreground);
 		m_screens.draw_minimap(m_renderer, font, { 312, 32 }, ctx.palette.muted,
 		    ctx.palette.accent);
-		m_screens.draw_keyboard(m_renderer, font, m_data, { 314, 48 },
-		    ctx.palette.foreground, ctx.palette.muted, ctx.palette.background,
-		    ctx.palette.accent, m_meter_left, m_meter_right);
-		m_renderer.draw_string(ctx.palette.foreground, font,
-		    CL::format("T:{}",
-		        m_data.project.project_config.get_byte("tempo").unwrap())
-		        .view(),
-		    { 312, 56 });
+		if (!m_data.sidebar_hidden) {
+			m_screens.draw_keyboard(m_renderer, font, m_data, { 314, 48 },
+			    ctx.palette.foreground, ctx.palette.muted,
+			    ctx.palette.background, ctx.palette.accent, m_meter_left,
+			    m_meter_right);
+			m_renderer.draw_string(ctx.palette.foreground, font,
+			    CL::format("T:{}",
+			        m_data.project.project_config.get_byte("tempo").unwrap())
+			        .view(),
+			    { 312, 56 });
+		}
 		if (m_data.file_picker_requested) {
 			m_data.file_picker_requested = false;
 			m_picker.open(m_data.file_picker_title.view(),
@@ -360,6 +387,7 @@ private:
 	float m_meter_left { }, m_meter_right { };
 	AudioEngine m_audio;
 	FilePicker m_picker;
+	PresetPicker m_preset_picker;
 	bool m_confirm_overwrite { };
 	CL::Path m_save_directory;
 	ConfigStore m_config;

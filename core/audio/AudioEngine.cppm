@@ -139,11 +139,13 @@ class AudioEngine {
 		bool active { };
 		u8 instrument { empty_value }, velocity { 127 }, note { empty_value };
 		usize type { };
-		CL::Option<CL::Box<InstrumentVoice>> processor;
+		MatrixFMVoice matrix_fm;
+		CL::Option<CL::Box<InstrumentVoice>> owned_processor;
+		InstrumentVoice *processor { };
 		Filter filter, highpass;
 		float gain { };
 		double mod_age { }, release_age { };
-		bool released { }, velocity_takeover { };
+		bool released { }, processor_releasing { }, velocity_takeover { };
 		CL::Array<double, 4> phase { }, age { }, release_level { },
 		    previous { }, random_value { };
 		CL::Array<u64, 4> cycle { }, source_event { };
@@ -199,6 +201,33 @@ public:
 
 	void preview_note(AppData::NotePreview note) { m_note_request = note; }
 
+	void preview_preset(Instrument &&instrument, InstrumentId id)
+	{
+		stop_preset_preview();
+		m_preset_instrument = CL::move(instrument);
+		m_preset_id = id.value;
+		m_preset_pending = true;
+		m_preset_effects = CL::Option<CL::Box<EffectState>>(CL::Box<EffectState>());
+	}
+
+	void release_preset_preview()
+	{
+		m_preset_pending = false;
+		if (m_preset_voice.active)
+			release_voice(m_preset_instrument, m_preset_voice);
+	}
+
+	void stop_preset_preview()
+	{
+		m_preset_pending = false;
+		m_preset_effects = { };
+		m_preset_voice.active = false;
+		// Force a fresh processor for sample-backed presets, even if the
+		// next preset has the same sample generation.
+		m_preset_voice.processor = nullptr;
+		m_preset_voice.owned_processor = { };
+	}
+
 	auto preview(CL::PathView path) -> bool
 	{
 		SampleData sample;
@@ -210,12 +239,15 @@ public:
 
 		m_preview = CL::move(sample);
 		m_preview_position = 0;
+		m_preview_gain = 1.f;
+		m_preview_releasing = false;
 		m_preview_active = true;
 
 		return true;
 	}
 
 	void stop_preview() { m_preview_active = false; }
+	void release_preview() { m_preview_releasing = true; }
 
 	auto render(AppData &data, AudioBufferView buffer, float output_gain = 1.f)
 	    -> usize
@@ -242,6 +274,12 @@ public:
 			    CL::Math::clamp(pitch, 0, 127), note.velocity,
 			    buffer.sample_rate, false);
 			m_note_frames = buffer.sample_rate / 4;
+		}
+
+		if (!m_offline && m_preset_pending) {
+			m_preset_pending = false;
+			trigger(data, m_preset_voice, m_preset_id, 60, 100,
+			    buffer.sample_rate, false, &m_preset_instrument);
 		}
 
 		bool solo { false };
@@ -353,7 +391,8 @@ public:
 
 			if (!m_offline && m_note_voice.active) {
 				MixBus audition;
-				render_voice(data, m_note_voice, buffer.sample_rate, tempo, audition);
+				render_voice(
+				    data, m_note_voice, buffer.sample_rate, tempo, audition);
 				float const fade {
 					CL::Math::min(1.f,
 					    float(m_note_frames) / (buffer.sample_rate * .01f)),
@@ -367,10 +406,23 @@ public:
 
 			float left { buses.dry[0] };
 			float right { buses.dry[1] };
-			process_effects(buses, buffer.sample_rate, tempo, left, right);
+			process_effects(m_effects, buses, buffer.sample_rate, tempo, left, right);
+			if (!m_offline && m_preset_effects) {
+				MixBus audition;
+				if (m_preset_voice.active)
+					render_voice(data, m_preset_voice, buffer.sample_rate, tempo,
+					    audition, &m_preset_instrument);
+				left += audition.dry[0];
+				right += audition.dry[1];
+				process_effects(**m_preset_effects, audition, buffer.sample_rate,
+				    tempo, left, right);
+			}
 			if (m_preview_active) {
+				if (m_preview_releasing)
+					m_preview_gain = CL::Math::max(0.f,
+					    m_preview_gain - 1.f / (buffer.sample_rate * .01f));
 				usize const at { static_cast<usize>(m_preview_position) };
-				if (at >= m_preview.size())
+				if (at >= m_preview.size() || m_preview_gain <= 0.f)
 					m_preview_active = false;
 				else {
 					usize const next { CL::Math::min(
@@ -378,10 +430,10 @@ public:
 					float const fraction { float(m_preview_position - at) };
 					left += (m_preview.frames[2 * at] * (1 - fraction)
 					            + m_preview.frames[2 * next] * fraction)
-					    * .5f;
+					    * .5f * m_preview_gain;
 					right += (m_preview.frames[2 * at + 1] * (1 - fraction)
 					             + m_preview.frames[2 * next + 1] * fraction)
-					    * .5f;
+					    * .5f * m_preview_gain;
 					m_preview_position
 					    += double(m_preview.sample_rate) / buffer.sample_rate;
 				}
@@ -489,17 +541,7 @@ private:
 
 		if (step.note == note_off) {
 			auto &voice { m_voices[track] };
-			bool adsr { false };
-			if (voice.active)
-				for (auto const &mod :
-				    data.project.instruments[voice.instrument].mods.iter())
-					adsr |= mod.type == 2;
-			if (adsr) {
-				voice.released = true;
-				voice.release_age = 0;
-				voice.mod_countdown = 0;
-			} else
-				voice.active = false;
+			release_voice(data, voice);
 			return;
 		}
 
@@ -555,37 +597,54 @@ private:
 
 	static void release_voice(AppData const &data, Voice &voice)
 	{
+		if (voice.active && !voice.released)
+			release_voice(data.project.instruments[voice.instrument], voice);
+	}
+
+	static void release_voice(Instrument const &instrument, Voice &voice)
+	{
 		if (!voice.active || voice.released)
 			return;
 
+		voice.processor_releasing
+		    = voice.processor && voice.processor->release();
+		bool adsr { false };
 		for (auto const &mod :
-		    data.project.instruments[voice.instrument].mods.iter()) {
-			if (mod.type == static_cast<u8>(ModType::Adsr)) {
-				voice.released = true;
-				voice.release_age = 0;
-				voice.mod_countdown = 0;
-				return;
-			}
-		}
+		    instrument.mods.iter())
+			adsr |= mod.type == static_cast<u8>(ModType::Adsr);
 
-		voice.active = false;
+		if (adsr || voice.processor_releasing) {
+			voice.released = true;
+			voice.release_age = 0;
+			voice.mod_countdown = 0;
+		} else {
+			voice.active = false;
+		}
 	}
 
 	void trigger(AppData const &data, Voice &voice, u8 id, int note,
-	    u8 velocity, u32 rate, bool publish = true)
+	    u8 velocity, u32 rate, bool publish = true,
+	    Instrument const *override_instrument = nullptr)
 	{
 		if (id == empty_value || note < 0 || note > 127)
 			return;
 
-		auto const &instrument { data.project.instruments[id] };
+		auto const &instrument { override_instrument ? *override_instrument
+		                                            : data.project.instruments[id] };
 		if (instrument.type >= data.instrument_types.size()) {
 			voice.active = false;
 			return;
 		}
 
 		if (!voice.processor || voice.type != instrument.type) {
-			voice.processor = CL::Option<CL::Box<InstrumentVoice>>(
-			    data.instrument_types[instrument.type].create_voice());
+			auto const &type { data.instrument_types[instrument.type] };
+			if (type.name.view() == "MatrixFM") {
+				voice.processor = &voice.matrix_fm;
+			} else {
+				voice.owned_processor
+				    = CL::Option<CL::Box<InstrumentVoice>>(type.create_voice());
+				voice.processor = (*voice.owned_processor).get();
+			}
 		}
 
 		bool const same_instrument { voice.active && voice.instrument == id };
@@ -596,6 +655,7 @@ private:
 		voice.gain = 0.f;
 		voice.mod_age = 0;
 		voice.released = false;
+		voice.processor_releasing = false;
 		voice.release_age = 0;
 		voice.age = { };
 		voice.previous = { };
@@ -621,9 +681,8 @@ private:
 		++voice.mod_seed;
 		voice.mod_countdown = 0;
 		voice.mod_values = { };
-		voice.active = (*voice.processor)
-		                   ->trigger(instrument.parameters, &instrument.sample,
-		                       static_cast<u8>(note), rate);
+		voice.active = voice.processor->trigger(instrument.parameters,
+		    &instrument.sample, static_cast<u8>(note), rate);
 	}
 
 	void move_song_row(AppData const &data, TrackState &state, int track)
@@ -834,6 +893,8 @@ private:
 
 				process_phrase_note(
 				    data, state, step, track, rate, triggered[track]);
+				for (auto const &effect : step.effects.iter())
+					apply_parameter_effect(m_voices[track], effect);
 
 				advance_track(data, state, track);
 			}
@@ -947,8 +1008,8 @@ private:
 				    127),
 			};
 			voice.note = static_cast<u8>(note);
-			(*voice.processor)
-			    ->set_note(instrument.parameters, static_cast<u8>(note), rate);
+			voice.processor->set_note(
+			    instrument.parameters, static_cast<u8>(note), rate);
 		}
 
 		if (step.volume != empty_value)
@@ -995,10 +1056,22 @@ private:
 
 			if (effect.id == effect_volume)
 				m_voices[track].velocity = effect.parameter;
+			else
+				apply_parameter_effect(m_voices[track], effect);
 			return false;
 		}
 
 		return false;
+	}
+
+	static void apply_parameter_effect(Voice &voice, Effect const &effect)
+	{
+		if (!voice.active || !voice.processor
+		    || effect.id < effect_parameter_base
+		    || effect.id >= effect_parameter_limit)
+			return;
+		voice.processor->set_parameter_automation(
+		    effect.id - effect_parameter_base, effect.parameter);
 	}
 
 	void refresh_table_playheads(AppData &data) const
@@ -1206,7 +1279,24 @@ private:
 					    += static_cast<float>(voice.previous[i]);
 			}
 
-			if (release_done)
+			if (voice.processor) {
+				u8 targets[4] { 255, 255, 255, 255 };
+				float values[4] { };
+				for (int slot { }; slot < 4; ++slot) {
+					auto const &mod { instrument.mods[slot] };
+					if (mod.type
+					    && mod.target >= instrument_parameter_modulation_base
+					    && usize(mod.target
+					           - instrument_parameter_modulation_base)
+					        < instrument.parameters.size()) {
+						targets[slot]
+						    = mod.target - instrument_parameter_modulation_base;
+						values[slot] = float(voice.previous[slot]);
+					}
+				}
+				voice.processor->set_parameter_modulation(targets, values);
+			}
+			if (release_done && !voice.processor_releasing)
 				voice.active = false;
 		}
 		--voice.mod_countdown;
@@ -1214,19 +1304,20 @@ private:
 			voice.release_age += dt;
 	}
 
-	void render_voice(
-	    AppData const &data, Voice &voice, u32 rate, double tempo, MixBus &buses)
+	void render_voice(AppData const &data, Voice &voice, u32 rate, double tempo,
+	    MixBus &buses, Instrument const *override_instrument = nullptr)
 	{
-		auto const &instrument { data.project.instruments[voice.instrument] };
+		auto const &instrument { override_instrument ? *override_instrument
+		    : data.project.instruments[voice.instrument] };
 		if (voice.type != instrument.type || !voice.processor) {
 			voice.active = false;
 			return;
 		}
 
-		InstrumentFrame frame;
-		voice.active
-		    = (*voice.processor)->render(instrument.parameters, rate, frame);
 		update_mods(voice, instrument, rate, tempo);
+		InstrumentFrame frame;
+		voice.active = voice.active
+		    && voice.processor->render(instrument.parameters, rate, frame);
 		auto mod {
 			[&](ModTarget target) {
 			    return voice.mod_values[static_cast<usize>(target)];
@@ -1249,11 +1340,14 @@ private:
 			frame.left * (1.f - CL::Math::max(0.f, pan)),
 			frame.right * (1.f + CL::Math::min(0.f, pan)),
 		};
+		bool const hq_fm { voice.processor == &voice.matrix_fm
+			&& instrument.parameters.get(MatrixFMVoice::quality_index) != 0
+			&& instrument.parameters.get(MatrixFMVoice::dx_mode_index) == 0 };
 		float target {
 			(voice.velocity_takeover
 			        ? 1.f
 			        : CL::Math::min<unsigned>(voice.velocity, 127) / 127.f)
-			    * .125f,
+			    * (hq_fm ? .8f : .5f),
 		};
 		bool volume_envelope { false };
 
@@ -1261,7 +1355,9 @@ private:
 			volume_envelope |= m.target == 0 && m.type >= 1 && m.type <= 3;
 		target *= CL::Math::clamp(
 		    (volume_envelope ? 0.f : 1.f) + mod(ModTarget::Volume), 0.f, 2.f);
-		voice.gain += (target - voice.gain) * CL::Math::min(1.f, 500.f / rate);
+		// Native FM already has per-operator envelopes. Do not mask short transients.
+		float const gain_speed { hq_fm && !volume_envelope ? 6000.f : 500.f };
+		voice.gain += (target - voice.gain) * CL::Math::min(1.f, gain_speed / rate);
 
 		for (int ch { 0 }; ch < 2; ++ch) {
 			float x {
@@ -1283,30 +1379,40 @@ private:
 	static constexpr unsigned effect_capacity { 65536 };
 	static constexpr unsigned reverb_capacity { 8192 };
 
-	void process_effects(
-	    MixBus const &buses, u32 rate, double tempo, float &left, float &right)
+	struct EffectState {
+		using EffectLine = CL::Array<CL::Array<float, 2>, effect_capacity>;
+		EffectLine m_delay { }, m_chorus { };
+		float m_comb[4][reverb_capacity][2] { };
+		float m_allpass[2][reverb_capacity][2] { };
+		float m_damping[4][2] { };
+		unsigned m_effect_position { }, m_reverb_position { };
+		double m_chorus_phase { };
+	};
+
+	static void process_effects(
+	    EffectState &state, MixBus const &buses, u32 rate, double tempo, float &left, float &right)
 	{
 		unsigned echo {
 			CL::Math::clamp<unsigned>(
 			    unsigned(rate * 30.0 / tempo), 1, effect_capacity - 1),
 		};
 		unsigned echo_at {
-			(m_effect_position + effect_capacity - echo) % effect_capacity,
+			(state.m_effect_position + effect_capacity - echo) % effect_capacity,
 		};
-		float echoes[2] { m_delay[echo_at][0], m_delay[echo_at][1] };
+		float echoes[2] { state.m_delay[echo_at][0], state.m_delay[echo_at][1] };
 		float returns[2] { };
 		constexpr double comb_times[] { .0297, .0371, .0411, .0437 };
 		constexpr double allpass_times[] { .005, .0017 };
 
 		for (int ch { 0 }; ch < 2; ++ch) {
-			m_delay[m_effect_position][ch]
+			state.m_delay[state.m_effect_position][ch]
 			    = buses.delay[ch] + echoes[1 - ch] * .35f;
 			double const delay {
 				rate
 				    * (.013
 				        + .003
 				            * CL::Math::sin(
-				                m_chorus_phase + ch * 3.141592653589793)),
+				                state.m_chorus_phase + ch * 3.141592653589793)),
 			};
 			unsigned whole {
 				CL::Math::clamp<unsigned>(
@@ -1314,14 +1420,14 @@ private:
 			};
 			float const fraction { float(delay - unsigned(delay)) };
 			unsigned const at {
-				(m_effect_position + effect_capacity - whole) % effect_capacity,
+				(state.m_effect_position + effect_capacity - whole) % effect_capacity,
 			};
 			unsigned previous { (at + effect_capacity - 1) % effect_capacity };
 			float const chorus {
-				m_chorus[at][ch] * (1.f - fraction)
-				    + m_chorus[previous][ch] * fraction,
+				state.m_chorus[at][ch] * (1.f - fraction)
+				    + state.m_chorus[previous][ch] * fraction,
 			};
-			m_chorus[m_effect_position][ch] = buses.chorus[ch];
+			state.m_chorus[state.m_effect_position][ch] = buses.chorus[ch];
 			float reverb { };
 
 			for (int i { 0 }; i < 4; ++i) {
@@ -1331,13 +1437,13 @@ private:
 					    reverb_capacity - 1),
 				};
 				unsigned read {
-					(m_reverb_position + reverb_capacity - length)
+					(state.m_reverb_position + reverb_capacity - length)
 					    % reverb_capacity,
 				};
-				float const delayed { m_comb[i][read][ch] };
-				m_damping[i][ch] += .25f * (delayed - m_damping[i][ch]);
-				m_comb[i][m_reverb_position][ch]
-				    = buses.reverb[ch] + .75f * m_damping[i][ch];
+				float const delayed { state.m_comb[i][read][ch] };
+				state.m_damping[i][ch] += .25f * (delayed - state.m_damping[i][ch]);
+				state.m_comb[i][state.m_reverb_position][ch]
+				    = buses.reverb[ch] + .75f * state.m_damping[i][ch];
 				reverb += delayed * .25f;
 			}
 
@@ -1347,12 +1453,12 @@ private:
 					    1, reverb_capacity - 1),
 				};
 				unsigned read {
-					(m_reverb_position + reverb_capacity - length)
+					(state.m_reverb_position + reverb_capacity - length)
 					    % reverb_capacity,
 				};
-				float const delayed { m_allpass[i][read][ch] };
+				float const delayed { state.m_allpass[i][read][ch] };
 				float const output { delayed - .5f * reverb };
-				m_allpass[i][m_reverb_position][ch] = reverb + .5f * output;
+				state.m_allpass[i][state.m_reverb_position][ch] = reverb + .5f * output;
 				reverb = output;
 			}
 
@@ -1361,27 +1467,27 @@ private:
 
 		left += returns[0];
 		right += returns[1];
-		m_chorus_phase += 6.283185307179586 * .3 / rate;
-		if (m_chorus_phase >= 6.283185307179586)
-			m_chorus_phase -= 6.283185307179586;
-		m_effect_position = (m_effect_position + 1) % effect_capacity;
-		m_reverb_position = (m_reverb_position + 1) % reverb_capacity;
+		state.m_chorus_phase += 6.283185307179586 * .3 / rate;
+		if (state.m_chorus_phase >= 6.283185307179586)
+			state.m_chorus_phase -= 6.283185307179586;
+		state.m_effect_position = (state.m_effect_position + 1) % effect_capacity;
+		state.m_reverb_position = (state.m_reverb_position + 1) % reverb_capacity;
 	}
 
-	using EffectLine = CL::Array<CL::Array<float, 2>, effect_capacity>;
-	EffectLine m_delay { }, m_chorus { };
-	float m_comb[4][reverb_capacity][2] { };
-	float m_allpass[2][reverb_capacity][2] { };
-	float m_damping[4][2] { };
-	unsigned m_effect_position { }, m_reverb_position { };
-	double m_chorus_phase { };
+	EffectState m_effects;
+	CL::Option<CL::Box<EffectState>> m_preset_effects;
 	float m_limiter_gain { 1.f };
+	Instrument m_preset_instrument;
+	Voice m_preset_voice;
+	u8 m_preset_id { };
+	bool m_preset_pending { };
 	Voice m_note_voice;
 	CL::Option<AppData::NotePreview> m_note_request;
 	u32 m_note_frames { };
 	SampleData m_preview;
 	double m_preview_position { };
-	bool m_preview_active { };
+	float m_preview_gain { 1.f };
+	bool m_preview_active { }, m_preview_releasing { };
 	bool m_playing { };
 	bool m_offline { };
 	int m_last_song_row { };

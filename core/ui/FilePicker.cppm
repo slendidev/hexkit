@@ -28,11 +28,14 @@ public:
 		m_active = true;
 		m_accepted = false;
 		m_preview_requested = false;
+		m_preview_held = false;
 		m_directory = CL::Path(initial_directory);
 		refresh();
 	}
 
 	auto active() const -> bool { return m_active; }
+
+	auto preview_held() const -> bool { return m_active && m_preview_held; }
 
 	auto accepted() const -> bool { return m_accepted; }
 
@@ -54,6 +57,9 @@ public:
 	void tick(ScreenContext &ctx)
 	{
 		auto const &input { ctx.input };
+		auto const previous_selection { m_selected };
+		if (!input.held(&InputState::play))
+			m_preview_held = false;
 		if (input.pressed(&InputState::alt)) {
 			m_active = false;
 			return;
@@ -77,11 +83,6 @@ public:
 			refresh();
 		} else if (!m_entries.is_empty()) {
 			auto const &entry { m_entries[m_selected] };
-			if (input.pressed(&InputState::play) && !entry.directory
-			    && is_wav(entry.path.view())) {
-				m_preview_path = CL::Path(entry.path.view());
-				m_preview_requested = true;
-			}
 
 			if (input.pressed(&InputState::right)
 			    || input.pressed(&InputState::enter)) {
@@ -102,10 +103,23 @@ public:
 			}
 		}
 
+		if (m_selected != previous_selection)
+			m_preview_held = false;
+		if (m_active && input.held(&InputState::play) && !m_preview_held
+		    && !m_entries.is_empty()) {
+			auto const &entry { m_entries[m_selected] };
+			if (!entry.directory && is_wav(entry.path.view())) {
+				m_preview_path = CL::Path(entry.path.view());
+				m_preview_requested = true;
+				m_preview_held = true;
+			}
+		}
+
+		constexpr usize visible_rows { 18 };
 		if (m_selected < m_scroll)
 			m_scroll = m_selected;
-		if (m_selected >= m_scroll + 17)
-			m_scroll = m_selected - 16;
+		if (m_selected >= m_scroll + visible_rows)
+			m_scroll = m_selected - visible_rows + 1;
 		auto const fg { ctx.config.get_color(InterfaceConfig::foreground).unwrap() };
 		auto const muted {
 			ctx.config.get_color(InterfaceConfig::muted_foreground).unwrap(),
@@ -117,7 +131,7 @@ public:
 		ctx.renderer.draw_string(
 		    muted, ctx.font, m_directory.as_string(), { 16, 28 });
 
-		for (usize i { m_scroll }; i < m_entries.size() && i < m_scroll + 17;
+		for (usize i { m_scroll }; i < m_entries.size() && i < m_scroll + visible_rows;
 		    ++i) {
 			auto const &entry { m_entries[i] };
 			auto const text {
@@ -130,9 +144,6 @@ public:
 			    view, { 16, 44.f + 12.f * float(i - m_scroll) });
 		}
 
-		ctx.data.status_hint = m_choose_directory
-		    ? "Enter: save here  Right: open  Alt: back"
-		    : "Enter: select  Play: preview  Alt: back";
 	}
 
 private:
@@ -161,6 +172,7 @@ private:
 
 	void refresh()
 	{
+		m_preview_held = false;
 		m_entries.clear();
 		m_selected = m_scroll = 0;
 		auto directory { CL::fs::read_dir(m_directory.view()) };
@@ -200,7 +212,7 @@ private:
 	}
 
 	bool m_choose_directory { };
-	bool m_active { }, m_accepted { }, m_preview_requested { };
+	bool m_active { }, m_accepted { }, m_preview_requested { }, m_preview_held { };
 	usize m_selected { }, m_scroll { };
 	CL::Path m_directory;
 	CL::Path m_selected_path, m_preview_path;

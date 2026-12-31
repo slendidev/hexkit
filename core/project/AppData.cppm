@@ -3,6 +3,7 @@ export module HexKit:AppData;
 import CommonLib;
 import :Config;
 import :Instruments;
+import :DX7;
 import :Sample;
 
 export namespace HexKit {
@@ -25,6 +26,10 @@ struct InstrumentId {
 inline constexpr u8 effect_volume { 0x00 };
 inline constexpr u8 effect_hop { 0x01 };
 inline constexpr u8 effect_tho { 0x02 };
+// 0x10 through 0x8b address MatrixFM's serialized byte parameters.
+inline constexpr u8 effect_parameter_base { 0x10 };
+inline constexpr u8 effect_parameter_limit { effect_parameter_base
+	+ MatrixFMVoice::parameter_count };
 
 struct Effect {
 	u8 id { empty_value };
@@ -229,12 +234,28 @@ struct AppData {
 	{
 		InstrumentRegistry registry;
 		register_builtin_instruments(registry);
+		for (usize i { }; i < registry.size(); ++i) {
+			if (registry[i].name.view() == MatrixFM::name().view())
+				registry.set_importer(i,
+				    InstrumentImport {
+				        .title = "Import DX7 SysEx",
+				        .extension = ".syx",
+				        .description = "DX7",
+				        .max_index = 31,
+				        .load = load_dx7,
+				    });
+		}
+
 		return registry;
 	}
 
 	InstrumentRegistry instrument_types;
 	ProjectData project;
 	bool playing { };
+	bool sidebar_hidden { };
+	CL::Path user_data_directory;
+	bool preset_picker_requested { };
+	InstrumentId preset_picker_instrument;
 	struct NotePreview {
 		u8 instrument, note, velocity;
 	};

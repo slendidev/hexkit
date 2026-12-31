@@ -79,6 +79,16 @@ struct SDLBackend final : Backend {
 		return true;
 	}
 
+	auto user_data_directory() const -> CL::Path override
+	{
+		auto *path { SDL_GetPrefPath("HexKit", "HexKit") };
+		if (!path)
+			return { };
+		CL::Path result { CL::PathView(path) };
+		SDL_free(path);
+		return result;
+	}
+
 	void uninit() noexcept override
 	{
 		SDL_DestroyAudioStream(m_audio);
@@ -276,6 +286,12 @@ struct SDLBackend final : Backend {
 		    && !SDL_PutAudioStreamData(
 		        m_audio, m_audio_buffer, int(frames * 2 * sizeof(float))))
 			SDL_Log("Audio submission: %s", SDL_GetError());
+	}
+
+	virtual void discard_queued_audio() noexcept override
+	{
+		if (m_audio && !SDL_ClearAudioStream(m_audio))
+			SDL_Log("Audio queue clear: %s", SDL_GetError());
 	}
 
 private:

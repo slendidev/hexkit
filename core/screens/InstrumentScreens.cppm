@@ -48,37 +48,158 @@ export struct InstrumentScreen final : Screen {
 	void tick(ScreenContext &ctx) override
 	{
 		auto &instrument { ctx.data.project.instruments[m_id.value] };
+		ctx.data.sidebar_hidden
+		    = ctx.data.instrument_types[instrument.type].name.view()
+		    == "MatrixFM";
+		auto const &importer {
+			ctx.data.instrument_types[instrument.type].importer
+		};
+		m_import_index = CL::Math::min(m_import_index, importer.max_index);
+		bool import_result { };
 		if (ctx.data.file_picker_completed) {
 			if (ctx.data.file_picker_accepted) {
-				SampleData sample;
-				bool const sf2 {
-					ctx.data.instrument_types[instrument.type].name.view()
-					== "SF2Synth"
-				};
-				if (sf2 ? load_soundfont(
-				              ctx.data.file_picker_path.view(), sample)
-				        : load_wav(ctx.data.file_picker_path.view(), sample)) {
-					instrument.sample_path = ctx.data.file_picker_path;
-					sample.generation = instrument.sample.generation + 1;
-					instrument.sample = CL::move(sample);
-				} else
-					ctx.data.status_hint = CL::String("Failed to load sample");
+				if (importer.load) {
+					import_result = true;
+					if (importer.load(ctx.data.file_picker_path.view(),
+					        m_import_index, instrument.parameters,
+					        instrument.name))
+						ctx.data.status_hint = CL::format(
+						    "{} patch imported", importer.description);
+					else
+						ctx.data.status_hint = CL::format(
+						    "{} import failed", importer.description);
+				} else {
+					SampleData sample;
+					bool const sf2 {
+						ctx.data.instrument_types[instrument.type].name.view()
+						== "SF2Synth"
+					};
+					if (sf2 ? load_soundfont(
+					              ctx.data.file_picker_path.view(), sample)
+					        : load_wav(
+					              ctx.data.file_picker_path.view(), sample)) {
+						instrument.sample_path = ctx.data.file_picker_path;
+						sample.generation = instrument.sample.generation + 1;
+						instrument.sample = CL::move(sample);
+					} else
+						ctx.data.status_hint
+						    = CL::String("Failed to load sample");
+				}
 			}
-
 			ctx.data.file_picker_completed = false;
 		}
 
 		auto const &input { ctx.input };
+		if (importer.load && m_row == 0 && !m_preset_button
+		    && input.held(&InputState::enter)) {
+			if (input.held(&InputState::mod)) {
+				if (input.repeated(&InputState::up)
+				    && m_import_index < importer.max_index)
+					++m_import_index;
+				if (input.repeated(&InputState::down) && m_import_index > 0)
+					--m_import_index;
+			} else if (GridEditor::reset_pressed(input)) {
+				ctx.data.file_picker_title = CL::String(importer.title);
+				ctx.data.file_picker_extension = CL::String(importer.extension);
+				ctx.data.file_picker_initial_directory = CL::Path(".");
+				ctx.data.file_picker_requested = true;
+				return;
+			}
+		}
+		bool const matrix_fm {
+			ctx.data.instrument_types[instrument.type].name.view() == "MatrixFM"
+		};
+		bool page_switched { };
+		if (matrix_fm && input.held(&InputState::mod)
+		    && input.held(&InputState::enter)
+		    && (input.pressed(&InputState::left)
+		        || input.pressed(&InputState::right))) {
+			m_matrix_page = input.pressed(&InputState::right) ? 1 : 0;
+			m_row = m_matrix_page ? 7 : 5;
+			m_column = 0;
+			m_parameter_scroll = 0;
+			m_editor.editing = false;
+			page_switched = true;
+		}
 		struct Layout final : InstrumentEditor {
-			Layout(ScreenContext &context, ParameterStore const &values)
+			Layout(
+			    ScreenContext &context, ParameterStore const &values, int page)
 			    : ctx(context)
 			    , parameters(values)
+			    , page_index(page)
 			{
 			}
 
 			void parameter_header(usize index) override
 			{
 				header_parameter = static_cast<int>(index);
+			}
+
+			struct TrackerLabel {
+				int row, x;
+				CL::String text;
+			};
+			struct TrackerCell {
+				int row, column, x, parameter;
+				u8 choice, maximum;
+				ParameterFormatter formatter;
+				EditorCellStyle style;
+				void (*apply)(ParameterStore &, u8);
+			};
+
+			void tracker_label(int row, int x, CL::StringView text) override
+			{
+				custom = true;
+				labels.push(
+				    TrackerLabel { .row = row, .x = x, .text { text } });
+			}
+
+			void tracker_region(int first_row, int last_row) override
+			{
+				regions.push(CL::Pair<int, int> { first_row, last_row });
+			}
+
+			void tracker_parameter_automation() override
+			{
+				parameter_automation = true;
+			}
+
+			auto tracker_page() const -> int override { return page_index; }
+			void tracker_fixed_grid() override { fixed_grid = true; }
+
+			void tracker_parameter(int row, int column, int x, usize index,
+			    ParameterFormatter formatter, EditorCellStyle style) override
+			{
+				custom = true;
+				cells.push(TrackerCell {
+				    .row = row,
+				    .column = column,
+				    .x = x,
+				    .parameter = static_cast<int>(index),
+				    .choice = 0,
+				    .maximum = 0,
+				    .formatter = formatter,
+				    .style = style,
+				    .apply = nullptr,
+				});
+			}
+
+			void tracker_choice(int row, int column, int x, u8 value,
+			    u8 maximum, ParameterFormatter formatter,
+			    void (*apply)(ParameterStore &, u8)) override
+			{
+				custom = true;
+				cells.push(TrackerCell {
+				    .row = row,
+				    .column = column,
+				    .x = x,
+				    .parameter = -1,
+				    .choice = value,
+				    .maximum = maximum,
+				    .formatter = formatter,
+				    .style = EditorCellStyle::Normal,
+				    .apply = apply,
+				});
 			}
 
 			void sample_file_header() override { file = true; }
@@ -118,58 +239,250 @@ export struct InstrumentScreen final : Screen {
 			}
 			ScreenContext &ctx;
 			ParameterStore const &parameters;
+			CL::ArrayList<CL::Pair<int, int>> regions;
+			CL::ArrayList<TrackerLabel> labels;
+			CL::ArrayList<TrackerCell> cells;
+			bool custom { };
+			bool fixed_grid { };
+			int page_index { };
+			bool parameter_automation { };
 			bool render_custom { };
 			int header_parameter { -1 };
 			int first { };
 			bool file { };
-		} layout(ctx, instrument.parameters);
+		} layout(ctx, instrument.parameters, m_matrix_page);
 		ctx.data.instrument_types[instrument.type].edit(layout);
 		int const count { static_cast<int>(instrument.parameters.size()) };
 		int const first { layout.first };
 		int const columns_height { (count - first + 1) / 2 };
-		int const max_row { 4 + columns_height };
+		int max_row { 4 + columns_height };
+		if (layout.custom) {
+			max_row = 5;
+			for (auto const &cell : layout.cells.iter())
+				max_row = CL::Math::max(max_row, cell.row + 5);
+		}
 
-		if (!input.held(&InputState::mod) && !input.held(&InputState::enter)
+		if (layout.fixed_grid) {
+			m_parameter_scroll = 0;
+			auto select = [&](int row, int desired_x) {
+				Layout::TrackerCell const *best { nullptr };
+				int best_distance { 100000 };
+				for (auto const &cell : layout.cells.iter()) {
+					if (cell.row != row)
+						continue;
+					int const distance { CL::Math::abs(cell.x - desired_x) };
+					if (!best || distance < best_distance) {
+						best = &cell;
+						best_distance = distance;
+					}
+				}
+				if (best) {
+					m_row = row + 5;
+					m_column = best->column;
+				}
+			};
+			Layout::TrackerCell const *current { nullptr };
+			for (auto const &cell : layout.cells.iter())
+				if (cell.row == m_row - 5 && cell.column == m_column)
+					current = &cell;
+			if (!current && m_row >= 5) {
+				select(CL::Math::clamp(m_row - 5, 0, 15), 0);
+				for (auto const &cell : layout.cells.iter())
+					if (cell.row == m_row - 5 && cell.column == m_column)
+						current = &cell;
+			}
+			if (!input.held(&InputState::mod) && !input.held(&InputState::enter)
+			    && !input.held(&InputState::alt)) {
+				if (m_row < 5) {
+					if (input.repeated(&InputState::up) && m_row > 0)
+						--m_row;
+					if (input.repeated(&InputState::down)) {
+						if (m_row < 3)
+							++m_row;
+						else
+							select(m_matrix_page ? 2 : 0, 0);
+					}
+					if (m_row == 1 && input.repeated(&InputState::left)
+					    && m_character > 0)
+						--m_character;
+					if (m_row == 1 && input.repeated(&InputState::right)
+					    && m_character < 11)
+						++m_character;
+				} else if (current) {
+					int const x { current->x };
+					int const row { current->row };
+					if (input.repeated(&InputState::left)
+					    || input.repeated(&InputState::right)) {
+						bool const right { input.repeated(&InputState::right) };
+						Layout::TrackerCell const *best { nullptr };
+						for (auto const &cell : layout.cells.iter()) {
+							if (cell.row != row
+							    || (right ? cell.x <= x : cell.x >= x))
+								continue;
+							if (!best
+							    || CL::Math::abs(cell.x - x)
+							        < CL::Math::abs(best->x - x))
+								best = &cell;
+						}
+						if (best)
+							m_column = best->column;
+					} else if (input.repeated(&InputState::up)
+					    || input.repeated(&InputState::down)) {
+						int const direction {
+							input.repeated(&InputState::down) ? 1 : -1
+						};
+						bool found { false };
+						for (int next { row + direction };
+						    next >= 0 && next < 16; next += direction) {
+							for (auto const &cell : layout.cells.iter())
+								if (cell.row == next) {
+									found = true;
+									break;
+								}
+							if (found) {
+								select(next, x);
+								break;
+							}
+						}
+						if (!found && direction < 0)
+							m_row = 3;
+					}
+				}
+			}
+		} else if (layout.custom) {
+			auto has_row = [&](int row) {
+				for (auto const &cell : layout.cells.iter())
+					if (cell.row + 5 == row)
+						return true;
+				return false;
+			};
+			if (m_row > max_row)
+				m_row = max_row;
+			if (m_row >= 4 && m_row < 5)
+				m_row = 5;
+			if (m_row >= 5 && !has_row(m_row))
+				while (m_row > 5 && !has_row(m_row))
+					--m_row;
+			if (m_row < 5)
+				m_parameter_scroll = 0;
+			if (!input.held(&InputState::mod) && !input.held(&InputState::enter)
+			    && !input.held(&InputState::alt)) {
+				if (input.repeated(&InputState::up) && m_row > 0) {
+					int next { m_row - 1 };
+					while (next >= 4 && !has_row(next))
+						--next;
+					m_row = next;
+				}
+				if (input.repeated(&InputState::down) && m_row < max_row) {
+					int next { m_row + 1 };
+					while (next <= max_row && next >= 4 && !has_row(next))
+						++next;
+					if (next <= max_row)
+						m_row = next;
+				}
+				if (m_row == 1) {
+					if (input.repeated(&InputState::left) && m_character > 0)
+						--m_character;
+					if (input.repeated(&InputState::right) && m_character < 11)
+						++m_character;
+				} else if (m_row >= 5) {
+					if (input.repeated(&InputState::left))
+						--m_column;
+					if (input.repeated(&InputState::right))
+						++m_column;
+				}
+			}
+			if (m_row >= 5) {
+				int last_column { };
+				for (auto const &cell : layout.cells.iter())
+					if (cell.row == m_row - 5)
+						last_column = CL::Math::max(last_column, cell.column);
+				m_column = CL::Math::clamp(m_column, 0, last_column);
+				int const selected_row { m_row - 5 };
+				if (selected_row < m_parameter_scroll)
+					m_parameter_scroll = selected_row;
+				if (selected_row >= m_parameter_scroll + 16)
+					m_parameter_scroll = selected_row - 15;
+				for (auto const &region : layout.regions.iter()) {
+					if (selected_row < region.first
+					    || selected_row > region.second
+					    || region.second - region.first >= 16)
+						continue;
+					if (region.second >= m_parameter_scroll + 16)
+						m_parameter_scroll = region.second - 15;
+					if (region.first < m_parameter_scroll)
+						m_parameter_scroll = region.first;
+				}
+			}
+		} else {
+			if (!input.held(&InputState::mod) && !input.held(&InputState::enter)
+			    && !input.held(&InputState::alt)) {
+				if (input.repeated(&InputState::up) && m_row > 0)
+					--m_row;
+				if (input.repeated(&InputState::down) && m_row < max_row)
+					++m_row;
+				if (m_row == 1) {
+					if (input.repeated(&InputState::left) && m_character > 0)
+						--m_character;
+					if (input.repeated(&InputState::right) && m_character < 11)
+						++m_character;
+				} else if (m_row >= 5) {
+					if (input.repeated(&InputState::left))
+						m_column = 0;
+					if (input.repeated(&InputState::right))
+						m_column = 1;
+				}
+			}
+			if (m_row > max_row)
+				m_row = max_row;
+			constexpr int visible_rows { 11 };
+			if (m_row >= 5) {
+				int const selected_row { m_row - 5 };
+				if (selected_row < m_parameter_scroll)
+					m_parameter_scroll = selected_row;
+				if (selected_row >= m_parameter_scroll + visible_rows)
+					m_parameter_scroll = selected_row - visible_rows + 1;
+			}
+			if (columns_height <= visible_rows)
+				m_parameter_scroll = 0;
+		}
+
+		if (m_row == 0 && !input.held(&InputState::mod)
+		    && !input.held(&InputState::enter)
 		    && !input.held(&InputState::alt)) {
-			if (input.repeated(&InputState::up) && m_row > 0)
-				--m_row;
-			if (input.repeated(&InputState::down) && m_row < max_row)
-				++m_row;
-			if (m_row == 1) {
-				if (input.repeated(&InputState::left) && m_character > 0)
-					--m_character;
-				if (input.repeated(&InputState::right) && m_character < 11)
-					++m_character;
-			} else if (m_row >= 5) {
-				if (input.repeated(&InputState::left))
-					m_column = 0;
-				if (input.repeated(&InputState::right))
-					m_column = 1;
+			if (input.repeated(&InputState::left))
+				m_preset_button = false;
+			if (input.repeated(&InputState::right))
+				m_preset_button = true;
+		}
+
+		int parameter { -1 };
+		Layout::TrackerCell const *selected_cell { nullptr };
+		if (layout.custom && m_row >= 5) {
+			for (auto const &cell : layout.cells.iter())
+				if (cell.row == m_row - 5 && cell.column == m_column) {
+					selected_cell = &cell;
+					parameter = cell.parameter;
+					break;
+				}
+		} else if (!layout.custom && m_row >= 5) {
+			parameter = first + (m_row - 5) + m_column * columns_height;
+			if (parameter >= count) {
+				m_column = 0;
+				parameter = first + m_row - 5;
 			}
 		}
 
-		if (m_row > max_row)
-			m_row = max_row;
-		constexpr int visible_parameter_rows { 11 };
-		if (m_row >= 5) {
-			int const selected_row { m_row - 5 };
-			if (selected_row < m_parameter_scroll)
-				m_parameter_scroll = selected_row;
-			if (selected_row >= m_parameter_scroll + visible_parameter_rows)
-				m_parameter_scroll = selected_row - visible_parameter_rows + 1;
-		}
-
-		if (columns_height <= visible_parameter_rows)
-			m_parameter_scroll = 0;
-		int parameter {
-			m_row >= 5 ? first + (m_row - 5) + m_column * columns_height : -1,
-		};
-		if (parameter >= count) {
-			m_column = 0;
-			parameter = first + m_row - 5;
-		}
-
-		if (m_row == 0 && input.held(&InputState::enter)) {
+		if (page_switched) {
+			// The page shortcut must not also edit the selected value.
+		} else if (m_row == 0 && m_preset_button) {
+			if (input.pressed(&InputState::enter)
+			    && !input.held(&InputState::mod)
+			    && !input.held(&InputState::alt)) {
+				ctx.data.preset_picker_instrument = m_id;
+				ctx.data.preset_picker_requested = true;
+			}
+		} else if (m_row == 0 && input.held(&InputState::enter)) {
 			int type { static_cast<int>(instrument.type) };
 			if (input.repeated(&InputState::left))
 				--type;
@@ -193,6 +506,8 @@ export struct InstrumentScreen final : Screen {
 					instrument.sample = CL::move(empty);
 				}
 				instrument.type = type;
+				ctx.data.sidebar_hidden
+				    = ctx.data.instrument_types[type].name.view() == "MatrixFM";
 				m_parameter_scroll = 0;
 				instrument.parameters.reset(
 				    ctx.data.instrument_types[type].parameters);
@@ -247,13 +562,21 @@ export struct InstrumentScreen final : Screen {
 
 			if (m_row == 4 && layout.header_parameter >= 0)
 				parameter = layout.header_parameter;
-			if (parameter >= 0 && parameter < count) {
+			if (selected_cell && selected_cell->apply) {
+				m_editor.update(
+				    input, 0, selected_cell->choice,
+				    [&](u8 v) {
+					    selected_cell->apply(instrument.parameters, v);
+				    },
+				    [&] { }, selected_cell->maximum, 0,
+				    selected_cell->maximum > 15 ? 8 : 1);
+			} else if (parameter >= 0 && parameter < count) {
 				auto const &def { instrument.parameters.definition(parameter) };
 				m_editor.update(
 				    input, 0, instrument.parameters.get(parameter),
 				    [&](u8 v) { instrument.parameters.set(parameter, v); },
 				    [&] { instrument.parameters.reset_value(parameter); },
-				    def.max, def.min);
+				    def.max, def.min, layout.custom && def.max <= 15 ? 1 : 16);
 			}
 		}
 
@@ -263,13 +586,19 @@ export struct InstrumentScreen final : Screen {
 			[&](CL::StringView label, CL::StringView text, int row, float x,
 			    float y) {
 			    draw_text(ctx, label, { x, y }, fg);
-			    GridCell { ctx, { x + 80, y }, m_row == row }.text(text);
+			    GridCell { ctx, { x + 80, y },
+				    m_row == row && (row != 0 || !m_preset_button) }
+			        .text(text);
 			},
 		};
 
 		auto const &type { ctx.data.instrument_types[instrument.type] };
 		auto const type_name { CL::format("[{}]", type.name) };
 		line("Instr.:", type_name.view(), 0, 16, 40);
+		float const button_x { 104.f
+			+ ctx.renderer.measure_string(type_name.view()).x() };
+		GridCell { ctx, { button_x, 40 }, m_row == 0 && m_preset_button }.text(
+		    "[P]");
 		draw_text(ctx, "Name:", { 16, 52 }, fg);
 		draw_text(ctx, "[", { 96, 52 }, fg);
 		draw_text(ctx, "]", { 200, 52 }, fg);
@@ -327,7 +656,8 @@ export struct InstrumentScreen final : Screen {
 		m_parameter_field.alignment = FieldAlignment::Left;
 		m_parameter_field.value_gap = 8;
 
-		for (int i { first }; i < count; ++i) {
+		constexpr int visible_parameter_rows { 11 };
+		for (int i { first }; !layout.custom && i < count; ++i) {
 			int const position { i - first };
 			int const column { position / columns_height };
 			int const row { position % columns_height };
@@ -355,8 +685,67 @@ export struct InstrumentScreen final : Screen {
 			    ctx, { x + 32, y }, instrument.parameters.get(i), selected);
 		}
 
-		layout.render_custom = true;
-		ctx.data.instrument_types[instrument.type].edit(layout);
+		if (layout.custom) {
+			for (auto const &label : layout.labels.iter()) {
+				if (label.row < m_parameter_scroll
+				    || label.row >= m_parameter_scroll + 16)
+					continue;
+				draw_text(ctx, label.text.view(),
+				    { 16.f + label.x,
+				        84.f + 10.f * (label.row - m_parameter_scroll) },
+				    muted);
+			}
+			for (auto const &cell : layout.cells.iter()) {
+				if (cell.row < m_parameter_scroll
+				    || cell.row >= m_parameter_scroll + 16)
+					continue;
+				bool const selected { m_row == cell.row + 5
+					&& m_column == cell.column };
+				u8 const value { cell.parameter >= 0
+					    ? instrument.parameters.get(cell.parameter)
+					    : cell.choice };
+				CL::Option<CL::Color<>> color;
+				if (cell.style == EditorCellStyle::Feedback)
+					color = ctx.palette.secondary;
+				bool const inactive { cell.style == EditorCellStyle::Matrix
+					&& value == 0 };
+				GridCell display { ctx,
+					{ 16.f + cell.x,
+					    84.f + 10.f * (cell.row - m_parameter_scroll) },
+					selected, color };
+				if (cell.formatter) {
+					auto const formatted { cell.formatter(value) };
+					display.text(formatted.view(), inactive);
+				} else
+					display.byte(value, inactive);
+				if (selected) {
+					if (cell.parameter >= 0) {
+						auto const &def { instrument.parameters.definition(
+							cell.parameter) };
+						auto const formatted { cell.formatter
+							    ? cell.formatter(value)
+							    : def.format(value) };
+						if (layout.parameter_automation)
+							ctx.data.status_hint = CL::format(
+							    "{}: {} / FX {:02X}", def.name, formatted,
+							    effect_parameter_base + cell.parameter);
+						else
+							ctx.data.status_hint
+							    = CL::format("{}: {}", def.name, formatted);
+					} else if (!layout.fixed_grid)
+						ctx.data.status_hint = "Enter + arrows: choose";
+				}
+			}
+		}
+
+		if (!layout.custom) {
+			layout.render_custom = true;
+			ctx.data.instrument_types[instrument.type].edit(layout);
+		}
+		if (importer.load && m_row == 0 && !m_preset_button && !import_result)
+			ctx.data.status_hint
+			    = CL::format("{} voice {}: Mod+Enter+Up/Down; Alt+Enter import",
+			        importer.description, m_import_index + 1);
 		if (m_row == 4 && parameter >= 0 && parameter < count) {
 			auto const &def { instrument.parameters.definition(parameter) };
 			auto const formatted { def.format(
@@ -367,7 +756,10 @@ export struct InstrumentScreen final : Screen {
 
 private:
 	InstrumentId m_id;
-	int m_row { }, m_column { }, m_character { }, m_parameter_scroll { };
+	int m_row { }, m_column { }, m_character { }, m_parameter_scroll { },
+	    m_matrix_page { };
+	unsigned m_import_index { };
+	bool m_preset_button { };
 	GridEditor m_editor;
 	ByteField m_parameter_field;
 };
@@ -427,8 +819,19 @@ export struct TableScreen final : Screen {
 					        effect.parameter & 15);
 				} else if (effect.id == effect_volume) {
 					ctx.data.status_hint = "VOL: set voice volume";
+				} else if (effect.id >= effect_parameter_base
+				    && effect.id < effect_parameter_limit) {
+					usize const parameter { usize(
+						effect.id - effect_parameter_base) };
+					if (ctx.data.instrument_types[instrument.type].name.view()
+					    == "MatrixFM")
+						ctx.data.status_hint = CL::format("Set {}",
+						    instrument.parameters.definition(parameter).name);
+					else
+						ctx.data.status_hint = "MatrixFM parameter automation";
 				} else {
-					ctx.data.status_hint = "FX codes: 00 VOL, 01 HOP, 02 THO";
+					ctx.data.status_hint
+					    = "FX codes: 00 VOL, 01 HOP, 02 THO, 10-CE MatrixFM";
 				}
 			}
 
@@ -555,7 +958,14 @@ export struct InstrumentModsScreen final : Screen {
 
 	void tick(ScreenContext &ctx) override
 	{
-		auto &mods { ctx.data.project.instruments[m_id.value].mods };
+		auto &instrument { ctx.data.project.instruments[m_id.value] };
+		auto &mods { instrument.mods };
+		bool const matrix_fm {
+			ctx.data.instrument_types[instrument.type].name.view() == "MatrixFM"
+		};
+		u8 const target_limit { matrix_fm
+			    ? static_cast<u8>(instrument_parameter_modulation_limit - 1)
+			    : u8 { 10 } };
 		m_cursor.update(ctx.input, 4, 7);
 		struct Field {
 			CL::StringView label;
@@ -563,12 +973,12 @@ export struct InstrumentModsScreen final : Screen {
 			u8 limit;
 			u8 initial;
 		};
-		auto fields = [](InstrumentMod &m, Field(&f)[7]) {
+		auto fields = [target_limit](InstrumentMod &m, Field(&f)[7]) {
 			f[0] = { "MOD", &m.type, 6, 0 };
 			if (!m.type)
 				return 1;
 
-			f[1] = { "DEST", &m.target, 10, 0 };
+			f[1] = { "DEST", &m.target, target_limit, 0 };
 			f[2] = { "AMT", &m.depth, 255, 255 };
 
 			switch (static_cast<ModType>(m.type)) {
@@ -695,9 +1105,18 @@ export struct InstrumentModsScreen final : Screen {
 				};
 				if (c == 0)
 					cell.text(types[v]);
-				else if (c == 1)
-					cell.text(targets[v]);
-				else if (f[c].value == &slot.oscillator)
+				else if (c == 1) {
+					if (v < instrument_parameter_modulation_base)
+						cell.text(targets[v]);
+					else if (usize(v - instrument_parameter_modulation_base)
+					    < instrument.parameters.size())
+						cell.text(instrument.parameters
+						        .definition(
+						            v - instrument_parameter_modulation_base)
+						        .short_name.view());
+					else
+						cell.text("N/A");
+				} else if (f[c].value == &slot.oscillator)
 					cell.text(shapes[v]);
 				else if (f[c].value == &slot.trigger)
 					cell.text(triggers[v]);
@@ -786,12 +1205,20 @@ export struct InstrumentModsScreen final : Screen {
 			hint = CL::format("{} / {} rate", descriptions[value % 10],
 			    value >= 10 ? "tick" : "step");
 		} else if (field.value == &mod.target) {
-			if (value >= 8)
+			if (value >= instrument_parameter_modulation_base) {
+				usize const parameter { usize(
+					value - instrument_parameter_modulation_base) };
+				if (matrix_fm && parameter < instrument.parameters.size())
+					hint = CL::format("Destination: {}",
+					    instrument.parameters.definition(parameter).name);
+				else
+					hint = "Destination unavailable for this instrument";
+			} else if (value >= 8) {
 				hint = CL::format(
 				    "{}: mod {}", targets[value], (m_cursor.row + 1) % 4 + 1);
-
-			else
+			} else {
 				hint = CL::format("Destination: {}", targets[value]);
+			}
 		} else {
 			constexpr CL::StringView descriptions[] {
 				"Disabled",

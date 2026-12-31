@@ -201,8 +201,14 @@ auto transfer(IO &io, ProjectData &data, CL::PathView directory,
 
 		u8 count { static_cast<u8>(instrument.parameters.size()) };
 		io.byte(count);
-		if (count != instrument.parameters.size())
+		// Early MatrixFM projects had no per-operator envelopes. New fields
+		// retain their defaults when loading that exact earlier layout.
+		bool const early_matrix { io.reading && (count == 94 || count == 124 || count == MatrixFMVoice::quality_index)
+			&& (*registry)[type].name.view() == "MatrixFM" };
+		if (count != instrument.parameters.size() && !early_matrix)
 			return false;
+		if (early_matrix)
+			instrument.parameters.set(MatrixFMVoice::quality_index, 0);
 
 		for (usize i { }; i < count; ++i) {
 			u8 value { instrument.parameters.get(i) };
@@ -229,7 +235,7 @@ auto transfer(IO &io, ProjectData &data, CL::PathView directory,
 			io.byte(mod.high);
 
 			if (!io.ok || mod.type >= static_cast<u8>(ModType::Count)
-			    || mod.target >= static_cast<u8>(ModTarget::Count)
+			    || mod.target >= instrument_parameter_modulation_limit
 			    || mod.oscillator >= 20 || mod.trigger >= 4
 			    || (mod.type == 5 && mod.source > 135)
 			    || (mod.type == 6 && mod.source > 2))
