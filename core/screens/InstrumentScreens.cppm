@@ -56,6 +56,13 @@ export struct InstrumentScreen final : Screen {
 		};
 		m_import_index = CL::Math::min(m_import_index, importer.max_index);
 		bool import_result { };
+		if (ctx.data.text_keyboard_completed) {
+			if (ctx.data.text_keyboard_accepted)
+				instrument.name
+				    = CL::FixedString<12>(ctx.data.text_keyboard_value.view());
+			ctx.data.text_keyboard_completed = false;
+		}
+
 		if (ctx.data.file_picker_completed) {
 			if (ctx.data.file_picker_accepted) {
 				if (importer.load) {
@@ -303,12 +310,6 @@ export struct InstrumentScreen final : Screen {
 						else
 							select(m_matrix_page ? 2 : 0, 0);
 					}
-					if (m_row == 1 && input.repeated(&InputState::left)
-					    && m_character > 0)
-						--m_character;
-					if (m_row == 1 && input.repeated(&InputState::right)
-					    && m_character < 11)
-						++m_character;
 				} else if (current) {
 					int const x { current->x };
 					int const row { current->row };
@@ -383,12 +384,7 @@ export struct InstrumentScreen final : Screen {
 					if (next <= max_row)
 						m_row = next;
 				}
-				if (m_row == 1) {
-					if (input.repeated(&InputState::left) && m_character > 0)
-						--m_character;
-					if (input.repeated(&InputState::right) && m_character < 11)
-						++m_character;
-				} else if (m_row >= 5) {
+				if (m_row >= 5) {
 					if (input.repeated(&InputState::left))
 						--m_column;
 					if (input.repeated(&InputState::right))
@@ -425,12 +421,7 @@ export struct InstrumentScreen final : Screen {
 					--m_row;
 				if (input.repeated(&InputState::down) && m_row < max_row)
 					++m_row;
-				if (m_row == 1) {
-					if (input.repeated(&InputState::left) && m_character > 0)
-						--m_character;
-					if (input.repeated(&InputState::right) && m_character < 11)
-						++m_character;
-				} else if (m_row >= 5) {
+				if (m_row >= 5) {
 					if (input.repeated(&InputState::left))
 						m_column = 0;
 					if (input.repeated(&InputState::right))
@@ -589,33 +580,12 @@ export struct InstrumentScreen final : Screen {
 				    ctx.data.instrument_types[type].parameters);
 				return;
 			}
-		} else if (m_row == 1 && input.held(&InputState::enter)) {
-			char chars[12];
-
-			for (int i { 0 }; i < 12; ++i)
-				chars[i] = i < static_cast<int>(instrument.name.size())
-				    ? instrument.name.data()[i]
-				    : ' ';
-			int value { chars[m_character] };
-			if (input.repeated(&InputState::up)
-			    || input.repeated(&InputState::right))
-				++value;
-			if (input.repeated(&InputState::down)
-			    || input.repeated(&InputState::left))
-				--value;
-			if (GridEditor::reset_pressed(input))
-				value = ' ';
-			if (value < 32)
-				value = 126;
-			if (value > 126)
-				value = 32;
-			chars[m_character] = static_cast<char>(value);
-			int length { 12 };
-
-			while (length && chars[length - 1] == ' ')
-				--length;
-			instrument.name
-			    = CL::FixedString<12>(CL::StringView(chars, length));
+		} else if (m_row == 1 && input.pressed(&InputState::enter)
+		    && !input.held(&InputState::mod)) {
+			ctx.data.text_keyboard_title = "Instrument name";
+			ctx.data.text_keyboard_initial = CL::String(instrument.name.view());
+			ctx.data.text_keyboard_filename = false;
+			ctx.data.text_keyboard_requested = true;
 		} else if (m_row == 2) {
 			m_editor.update_bool(input, instrument.transpose, true);
 		} else if (m_row == 3) {
@@ -686,11 +656,13 @@ export struct InstrumentScreen final : Screen {
 				    ? instrument.name.data()[i]
 				    : '-',
 			};
-			GridCell { ctx, { 104.f + 8.f * i, 52 },
-				m_row == 1 && m_character == i }
-			    .text(CL::StringView(&c, 1),
-			        i >= static_cast<int>(instrument.name.size()));
+			GridCell { ctx, { 104.f + 8.f * i, 52 } }.text(
+			    CL::StringView(&c, 1),
+			    i >= static_cast<int>(instrument.name.size()));
 		}
+
+		if (m_row == 1)
+			ctx.draw_cursor({ 104, 52 }, { 96, 8 });
 
 		line("Transp:", instrument.transpose ? "ON" : "OFF", 2, 16, 64);
 		auto const speed { CL::format("{:02X}", instrument.table_tick) };
@@ -852,9 +824,8 @@ export struct InstrumentScreen final : Screen {
 		}
 		selection_outline.draw(ctx);
 		if (importer.load && m_row == 0 && !m_preset_button && !import_result)
-			ctx.data.status_hint
-			    = CL::format("{} voice {}",
-			        importer.description, m_import_index + 1);
+			ctx.data.status_hint = CL::format(
+			    "{} voice {}", importer.description, m_import_index + 1);
 		if (m_row == 4 && parameter >= 0 && parameter < count) {
 			auto const &def { instrument.parameters.definition(parameter) };
 			auto const formatted { def.format(
@@ -868,8 +839,7 @@ export struct InstrumentScreen final : Screen {
 
 private:
 	InstrumentId m_id;
-	int m_row { }, m_column { }, m_character { }, m_parameter_scroll { },
-	    m_matrix_page { };
+	int m_row { }, m_column { }, m_parameter_scroll { }, m_matrix_page { };
 	unsigned m_import_index { };
 	bool m_preset_button { };
 	GridEditor m_editor;

@@ -8,6 +8,7 @@ import :Backend;
 import :Config;
 import :Font;
 import :FilePicker;
+import :TextKeyboard;
 import :PresetPicker;
 import :Project;
 import :InputManager;
@@ -141,6 +142,7 @@ struct Application {
 			m_input.update(m_backend->input(), elapsed_ns / 1000000);
 			if (!m_confirm_overwrite && m_data.project_action != Action::New
 			    && !m_picker.active() && !m_preset_picker.active()
+			    && !m_text_keyboard.active()
 			    && m_input.pressed(&InputState::play)) {
 				auto request { m_screens.playback_request(m_data) };
 				if (m_input.held(&InputState::mod))
@@ -168,7 +170,16 @@ struct Application {
 				confirm_project_action(ctx, now_ns);
 			else if (m_picker.active())
 				tick_picker(ctx);
-			else if (m_preset_picker.active()) {
+			else if (m_text_keyboard.active()) {
+				m_text_keyboard.tick(ctx);
+				if (!m_text_keyboard.active()) {
+					m_data.text_keyboard_completed = true;
+					m_data.text_keyboard_accepted = m_text_keyboard.accepted();
+					if (m_text_keyboard.accepted())
+						m_data.text_keyboard_value
+						    = CL::String(m_text_keyboard.value());
+				}
+			} else if (m_preset_picker.active()) {
 				bool const was_previewing { m_preset_picker.preview_held() };
 				m_preset_picker.tick(ctx, m_audio);
 				if (was_previewing
@@ -302,6 +313,15 @@ private:
 	{
 		auto const &font { ctx.font };
 		m_screens.tick(ctx);
+		if (m_data.text_keyboard_requested) {
+			m_data.text_keyboard_requested = false;
+			ctx.cursor_animation.positioned = false;
+			ctx.cursor_animation.drawn_this_frame = false;
+			m_text_keyboard.open(m_data.text_keyboard_title.view(),
+			    m_data.text_keyboard_initial.view(),
+			    m_data.text_keyboard_filename);
+			return;
+		}
 		if (m_data.preset_picker_requested) {
 			m_data.preset_picker_requested = false;
 			m_preset_picker.open(m_data, m_data.preset_picker_instrument);
@@ -400,6 +420,7 @@ private:
 	float m_meter_left { }, m_meter_right { };
 	AudioEngine m_audio;
 	FilePicker m_picker;
+	TextKeyboard m_text_keyboard;
 	PresetPicker m_preset_picker;
 	bool m_confirm_overwrite { };
 	CL::Path m_save_directory;

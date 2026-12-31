@@ -267,6 +267,10 @@ struct AppData {
 	CL::Array<TrackPlayhead, ProjectData::tracks> playheads { };
 	float channel_peaks[ProjectData::tracks][2] { };
 	CL::String status_hint;
+	bool text_keyboard_requested { }, text_keyboard_completed { },
+	    text_keyboard_accepted { };
+	bool text_keyboard_filename { };
+	CL::String text_keyboard_title, text_keyboard_initial, text_keyboard_value;
 	bool file_picker_requested { };
 	bool file_picker_completed { };
 	bool file_picker_accepted { };

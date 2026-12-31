@@ -210,63 +210,29 @@ export struct ProjectScreen final : Screen {
 	{
 		auto &data { ctx.data };
 		auto const &input { ctx.input };
-		cursor.update(input, 7, 12);
+		cursor.update(input, 7, 1);
 		auto tempo { data.project.project_config.get_value("tempo") };
 		if (cursor.row != 0)
 			cursor.column = 0;
-		constexpr char alphabet[] = "-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno"
-		                            "pqrstuvwxyz0123456789_";
+		if (data.text_keyboard_completed) {
+			if (data.text_keyboard_accepted)
+				data.project.project_name
+				    = CL::FixedString<12>(data.text_keyboard_value.view());
+			data.text_keyboard_completed = false;
+		}
 		char chars[12];
-
 		for (usize i { }; i < 12; ++i)
 			chars[i] = i < data.project.project_name.size()
 			    ? data.project.project_name.data()[i]
 			    : '-';
 
-		if (cursor.row == 0 && input.held(&InputState::enter)) {
-			int index { };
-
-			while (alphabet[index] && alphabet[index] != chars[cursor.column])
-				++index;
-			constexpr int count { sizeof(alphabet) - 1 };
-			bool const reset { GridEditor::reset_pressed(input) };
-			bool const forward {
-				input.repeated(&InputState::up)
-				    || input.repeated(&InputState::right),
-			};
-			bool const backward {
-				input.repeated(&InputState::down)
-				    || input.repeated(&InputState::left),
-			};
-			if (reset || forward || backward) {
-				if (index == count)
-					index = 0;
-				if (reset)
-					index = 0;
-				else if (forward)
-					index = (index + 1) % count;
-				else
-					index = (index + count - 1) % count;
-				int length {
-					static_cast<int>(data.project.project_name.size()),
-				};
-				int const column { cursor.column };
-				if (alphabet[index] == '-') {
-					if (column < length) {
-						for (int i { column }; i + 1 < length; ++i)
-							chars[i] = chars[i + 1];
-						chars[--length] = '-';
-					}
-				} else if (column < length) {
-					chars[column] = alphabet[index];
-				} else if (length < 12) {
-					cursor.column = length;
-					chars[length++] = alphabet[index];
-				}
-
-				data.project.project_name
-				    = CL::FixedString<12>(CL::StringView(chars, length));
-			}
+		if (cursor.row == 0 && input.pressed(&InputState::enter)
+		    && !input.held(&InputState::mod)) {
+			data.text_keyboard_title = "Project name";
+			data.text_keyboard_initial
+			    = CL::String(data.project.project_name.view());
+			data.text_keyboard_filename = true;
+			data.text_keyboard_requested = true;
 		} else if (cursor.row == 1) {
 			field.update(input, *tempo, 0);
 		} else if (cursor.row == 2) {
@@ -325,9 +291,9 @@ export struct ProjectScreen final : Screen {
 			smath::Vec2 pos { 208.f + 8.f * i, 40 };
 			draw_text(ctx, CL::StringView(chars + i, 1), pos,
 			    chars[i] == '-' ? ctx.palette.muted : ctx.palette.foreground);
-			if (cursor.row == 0 && cursor.column == i)
-				ctx.draw_cursor(pos, { 8, 8 });
 		}
+		if (cursor.row == 0)
+			ctx.draw_cursor({ 208, 40 }, { 96, 8 });
 
 		field.draw(ctx, *tempo, "Tempo", 52, cursor.row == 1, 0);
 		auto const transpose {
