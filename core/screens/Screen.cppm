@@ -26,6 +26,12 @@ struct ScreenPalette {
 		        .unwrap() } { }
 };
 
+struct CursorAnimation {
+	smath::Vec2 position { };
+	float moved_at { };
+	bool positioned { };
+};
+
 struct ScreenContext {
 	AppData &data;
 	InputManager const &input;
@@ -33,22 +39,30 @@ struct ScreenContext {
 	Font const &font;
 	ConfigStore &config;
 	float t { };
+	CursorAnimation &cursor_animation;
 	ScreenPalette palette { config };
-	CL::Color<> cursor_color { faded_accent() };
-
-	auto faded_accent() const -> CL::Color<>
-	{
-		return palette.accent.fade(0.75f + 0.25f * CL::Math::cos(t * 3.f));
-	}
 
 	void refresh_palette()
 	{
 		palette = ScreenPalette { config };
-		cursor_color = faded_accent();
 	}
 
 	void draw_cursor(smath::Vec2 pos, smath::Vec2 size) const
 	{
+		if (!cursor_animation.positioned
+		    || cursor_animation.position.x() != pos.x()
+		    || cursor_animation.position.y() != pos.y()) {
+			cursor_animation.position = pos;
+			cursor_animation.moved_at = t;
+			cursor_animation.positioned = true;
+		}
+
+		auto const fade_time { input.held(&InputState::enter)
+		        ? 0.f
+		        : t - cursor_animation.moved_at };
+		auto const cursor_color {
+			palette.accent.fade(0.75f + 0.25f * CL::Math::cos(fade_time * 3.f)),
+		};
 		float const left { pos.x() - 3 }, right { pos.x() + size.x() };
 		float const top { pos.y() - 3 }, bottom { pos.y() + size.y() };
 

@@ -119,6 +119,7 @@ struct Application {
 		auto const started_ns = CL::time::monotonic_now().unwrap().nanoseconds;
 		m_data.project.randomize_name(started_ns
 		    ^ static_cast<u64>(CL::time::unix_seconds().unwrap_or(0)));
+		CursorAnimation cursor_animation { };
 
 		while (true) {
 			m_backend->poll_events();
@@ -150,7 +151,8 @@ struct Application {
 				m_renderer,
 				font,
 				m_config,
-				m_input.held(&InputState::enter) ? 0.f : elapsed,
+				elapsed,
+				cursor_animation,
 			};
 			m_renderer.clear(ctx.palette.background);
 			m_data.status_hint = "";
