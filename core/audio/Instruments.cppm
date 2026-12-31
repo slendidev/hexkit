@@ -1,3 +1,7 @@
+module;
+
+#include "../../third_party/TinySoundFont/tsf.h"
+
 export module HexKit:Instruments;
 
 import CommonLib;
@@ -341,6 +345,73 @@ private:
 	float m_held[2] { };
 };
 
+struct SF2SynthVoice final : InstrumentVoice {
+	~SF2SynthVoice() override
+	{
+		if (m_font)
+			tsf_close(m_font);
+	}
+
+	auto trigger(ParameterStore const &p, SampleData const *sample, u8 note,
+	    u32 rate) -> bool override
+	{
+		if (!sample || sample->soundfont.is_empty())
+			return false;
+		if (!m_font || m_sample != sample
+		    || m_generation != sample->generation) {
+			if (m_font)
+				tsf_close(m_font);
+			m_font = tsf_load_memory(sample->soundfont.data(),
+			    static_cast<int>(sample->soundfont.size()));
+			m_sample = sample;
+			m_generation = sample->generation;
+		}
+		if (!m_font)
+			return false;
+		tsf_reset(m_font);
+		tsf_set_output(m_font, TSF_STEREO_INTERLEAVED, rate, 0.f);
+		if (p.get(0) >= tsf_get_presetcount(m_font)
+		    || !tsf_channel_set_presetindex(m_font, 0, p.get(0)))
+			return false;
+		m_note = note;
+		m_rate = rate;
+		return tsf_channel_note_on(m_font, 0, note, 1.f) != 0;
+	}
+
+	void set_note(ParameterStore const &, u8 note, u32 rate) override
+	{
+		if (m_font) {
+			if (rate != m_rate) {
+				tsf_set_output(m_font, TSF_STEREO_INTERLEAVED, rate, 0.f);
+				m_rate = rate;
+			}
+			tsf_channel_set_tuning(m_font, 0, int(note) - int(m_note));
+		}
+	}
+
+	auto render(ParameterStore const &p, u32 rate, InstrumentFrame &out)
+	    -> bool override
+	{
+		if (!m_font || !m_sample || m_sample->generation != m_generation)
+			return false;
+		if (rate != m_rate) {
+			tsf_set_output(m_font, TSF_STEREO_INTERLEAVED, rate, 0.f);
+			m_rate = rate;
+		}
+		float samples[2] { };
+		tsf_render_float(m_font, samples, 1, 0);
+		out = { samples[0], samples[1], p.get(1), p.get(2), p.get(3), p.get(4),
+			p.get(5), p.get(6), p.get(7) };
+		return tsf_active_voice_count(m_font) != 0;
+	}
+
+	tsf *m_font { };
+	SampleData const *m_sample { };
+	u64 m_generation { };
+	u32 m_rate { };
+	u8 m_note { };
+};
+
 struct InstrumentEditor {
 	virtual ~InstrumentEditor() = default;
 	virtual void parameter_header(usize index) = 0;
@@ -460,6 +531,17 @@ inline ParameterDefinition const wave[] {
 	{ "PAN", "Pan", 128 },
 };
 
+inline ParameterDefinition const sf2[] {
+	{ "PRG", "Preset index" },
+	{ "FLT", "Filter", 5, 0, 5, format_filter },
+	{ "CUT", "Cutoff", 255 },
+	{ "RES", "Resonance" },
+	{ "DRY", "Dry volume", 255 },
+	{ "CHO", "Chorus send" },
+	{ "DEL", "Delay send" },
+	{ "REV", "Reverb send" },
+};
+
 inline ParameterDefinition const sampler[] {
 	{ "SLC", "Slices" },
 	{ "PLY", "Play", 0, 0, 4, format_play },
@@ -522,10 +604,29 @@ struct Sampler {
 	}
 };
 
+struct SF2Synth {
+	static auto create_voice() -> CL::Box<InstrumentVoice>
+	{
+		return CL::Box<SF2SynthVoice>();
+	}
+	static auto name() -> CL::FixedString<12> { return "SF2Synth"; }
+	static auto parameters() -> CL::Span<ParameterDefinition const>
+	{
+		return CL::Span<ParameterDefinition const>(InstrumentParameters::sf2,
+		    sizeof(InstrumentParameters::sf2) / sizeof(ParameterDefinition));
+	}
+	static void edit(InstrumentEditor &editor)
+	{
+		editor.sample_file_header();
+		editor.parameter_columns(0);
+	}
+};
+
 inline void register_builtin_instruments(InstrumentRegistry &registry)
 {
 	registry.register_type<WaveSynth>();
 	registry.register_type<Sampler>();
+	registry.register_type<SF2Synth>();
 }
 
 } // namespace HexKit

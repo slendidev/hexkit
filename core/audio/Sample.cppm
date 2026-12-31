@@ -1,6 +1,7 @@
 module;
 
 #define DR_WAV_NO_STDIO
+#include "../../third_party/TinySoundFont/tsf.h"
 #include "../../third_party/dr_libs/dr_wav.h"
 
 export module HexKit:Sample;
@@ -42,8 +43,10 @@ static auto wav_write(void *context, void const *source, size_t count) -> size_t
 {
 	auto &output { *static_cast<WavStream *>(context) };
 	if (!output.failed
-	    && output.file.write_all(
-	        CL::Span<char const>(static_cast<char const *>(source), count)).is_ok())
+	    && output.file
+	        .write_all(
+	            CL::Span<char const>(static_cast<char const *>(source), count))
+	        .is_ok())
 		return count;
 
 	output.failed = true;
@@ -73,6 +76,7 @@ export namespace HexKit {
 
 struct SampleData {
 	CL::ArrayList<float> frames; // Interleaved stereo.
+	CL::ArrayList<char> soundfont;
 	u32 sample_rate { };
 	u64 generation { };
 	auto size() const -> usize { return frames.size() / 2; }
@@ -155,6 +159,38 @@ auto load_wav(CL::PathView path, SampleData &out) -> bool
 	sample.generation = out.generation + 1;
 	out = CL::move(sample);
 
+	return true;
+}
+
+auto load_soundfont(CL::PathView path, SampleData &out) -> bool
+{
+	auto opened { CL::fs::File::open(path) };
+	if (opened.is_err())
+		return false;
+	auto length { opened->seek(0, CL::fs::SeekFrom::End) };
+	if (length.is_err() || *length < 12 || *length > 512 * 1024 * 1024
+	    || opened->seek(0).is_err())
+		return false;
+	SampleData sample;
+	if (sample.soundfont.reserve(*length).is_err())
+		return false;
+	char buffer[4096];
+	while (sample.soundfont.size() < *length) {
+		auto const count { CL::Math::min<usize>(
+			sizeof(buffer), *length - sample.soundfont.size()) };
+		auto read { opened->read(CL::Span<char>(buffer, count)) };
+		if (read.is_err() || !*read)
+			return false;
+		for (usize i { }; i < *read; ++i)
+			sample.soundfont.push(buffer[i]);
+	}
+	auto *font { tsf_load_memory(
+		sample.soundfont.data(), static_cast<int>(sample.soundfont.size())) };
+	if (!font)
+		return false;
+	tsf_close(font);
+	sample.generation = out.generation + 1;
+	out = CL::move(sample);
 	return true;
 }
 

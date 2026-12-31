@@ -259,7 +259,12 @@ auto transfer(IO &io, ProjectData &data, CL::PathView directory,
 				return false;
 
 			instrument.sample_path = absolute.unwrap();
-			if (!load_wav(instrument.sample_path.view(), instrument.sample))
+			bool const sf2 { (*registry)[instrument.type].name.view()
+				== "SF2Synth" };
+			if (!(sf2 ? load_soundfont(
+			                instrument.sample_path.view(), instrument.sample)
+			          : load_wav(
+			                instrument.sample_path.view(), instrument.sample)))
 				return false;
 		}
 	}

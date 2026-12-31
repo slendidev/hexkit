@@ -51,7 +51,13 @@ export struct InstrumentScreen final : Screen {
 		if (ctx.data.file_picker_completed) {
 			if (ctx.data.file_picker_accepted) {
 				SampleData sample;
-				if (load_wav(ctx.data.file_picker_path.view(), sample)) {
+				bool const sf2 {
+					ctx.data.instrument_types[instrument.type].name.view()
+					== "SF2Synth"
+				};
+				if (sf2 ? load_soundfont(
+				              ctx.data.file_picker_path.view(), sample)
+				        : load_wav(ctx.data.file_picker_path.view(), sample)) {
 					instrument.sample_path = ctx.data.file_picker_path;
 					sample.generation = instrument.sample.generation + 1;
 					instrument.sample = CL::move(sample);
@@ -174,6 +180,18 @@ export struct InstrumentScreen final : Screen {
 			};
 			type = (type + types) % types;
 			if (static_cast<usize>(type) != instrument.type) {
+				bool const was_sf2 {
+					ctx.data.instrument_types[instrument.type].name.view()
+					== "SF2Synth"
+				};
+				bool const is_sf2 { ctx.data.instrument_types[type].name.view()
+					== "SF2Synth" };
+				if (was_sf2 != is_sf2) {
+					instrument.sample_path = CL::Path();
+					SampleData empty;
+					empty.generation = instrument.sample.generation + 1;
+					instrument.sample = CL::move(empty);
+				}
 				instrument.type = type;
 				m_parameter_scroll = 0;
 				instrument.parameters.reset(
@@ -217,8 +235,12 @@ export struct InstrumentScreen final : Screen {
 		} else {
 			if (m_row == 4 && layout.file && input.pressed(&InputState::enter)
 			    && !input.held(&InputState::mod)) {
-				ctx.data.file_picker_title = "Select WAV";
-				ctx.data.file_picker_extension = ".wav";
+				bool const sf2 {
+					ctx.data.instrument_types[instrument.type].name.view()
+					== "SF2Synth"
+				};
+				ctx.data.file_picker_title = sf2 ? "Select SF2" : "Select WAV";
+				ctx.data.file_picker_extension = sf2 ? ".sf2" : ".wav";
 				ctx.data.file_picker_initial_directory = CL::Path(".");
 				ctx.data.file_picker_requested = true;
 			}
