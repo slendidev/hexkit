@@ -5,13 +5,13 @@ target_sources(core PUBLIC
         HexKit.cppm
         Backend.cppm
         Config.cppm
-        Font.cppm
-        Renderer.cppm
-        AppData.cppm
+        ui/Font.cppm
+        ui/Renderer.cppm
+        project/AppData.cppm
         InputManager.cppm
-        Screen.cppm
-        ScreenManager.cppm
-        TrackerScreens.cppm
+        screens/Screen.cppm
+        screens/ScreenManager.cppm
+        screens/TrackerScreens.cppm
         Application.cppm
 )
 
