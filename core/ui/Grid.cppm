@@ -575,17 +575,27 @@ struct ConfigField {
 	ColorField color_field;
 	BoolField bool_field;
 
-	void update(InputManager const &input, ConfigValue &entry, int component)
+	bool update(InputManager const &input, ConfigValue &entry, int component)
 	{
-		if (auto byte { entry.value.get<u8>() }; byte)
+		if (auto byte { entry.value.get<u8>() }; byte) {
+			auto const before { *byte };
 			byte_field.update(editor, input, *byte,
 			    *entry.default_value.get<u8>(), entry.min, entry.max);
-		else if (auto color { entry.value.get<CL::Color<>>() }; color)
+			return before != *byte;
+		}
+		if (auto color { entry.value.get<CL::Color<>>() }; color) {
+			auto const before { *color };
 			color_field.update(editor, input, *color,
 			    *entry.default_value.get<CL::Color<>>(), component);
-		else if (auto flag { entry.value.get<bool>() }; flag)
+			return before != *color;
+		}
+		if (auto flag { entry.value.get<bool>() }; flag) {
+			auto const before { *flag };
 			bool_field.update(
 			    editor, input, *flag, *entry.default_value.get<bool>());
+			return before != *flag;
+		}
+		return false;
 	}
 
 	void draw(ScreenContext &ctx, ConfigValue const &entry, CL::StringView name,

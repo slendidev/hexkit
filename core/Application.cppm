@@ -118,6 +118,7 @@ struct Application {
 			CL::panic("Failed to initialize the backend");
 
 		m_data.user_data_directory = m_backend->user_data_directory();
+		m_config.load(m_data.user_data_directory);
 		m_data.file_manager_directory = m_backend->file_manager_directory();
 		Font font(CL::StringView(FONT_DATA, sizeof(FONT_DATA)));
 		auto const started_ns = CL::time::monotonic_now().unwrap().nanoseconds;
@@ -179,6 +180,9 @@ struct Application {
 					m_audio.stop_preset_preview();
 			} else
 				tick_tracker(ctx);
+
+			if (m_config.changed)
+				m_config.save(m_data.user_data_directory);
 
 			cursor_animation.positioned = cursor_animation.drawn_this_frame;
 			fill_audio();

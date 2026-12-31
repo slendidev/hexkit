@@ -30,6 +30,7 @@ struct ConfigPage : Screen {
 	virtual auto value(ScreenContext &ctx, CL::String const &key)
 	    -> CL::Option<ConfigValue &> = 0;
 	virtual auto root_path() const -> CL::String { return ""; }
+	virtual void value_changed(ScreenContext &) { }
 
 	void tick(ScreenContext &ctx) override
 	{
@@ -98,7 +99,8 @@ struct ConfigPage : Screen {
 		                    : value(ctx, row.key),
 		    };
 		    setting) {
-			field.update(input, *setting, component);
+			if (field.update(input, *setting, component))
+				value_changed(ctx);
 			if (input.held(&InputState::enter))
 				ctx.refresh_palette();
 		}
@@ -137,6 +139,11 @@ struct ConfigPage : Screen {
 
 export struct SettingsScreen final : ConfigPage {
 	SettingsScreen() { path = root_path(); }
+
+	void value_changed(ScreenContext &ctx) override
+	{
+		ctx.config.changed = true;
+	}
 
 	auto root_path() const -> CL::String override { return "core"; }
 
