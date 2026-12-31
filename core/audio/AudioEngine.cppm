@@ -304,7 +304,7 @@ public:
 				auto const &channel { data.project.mixer[track] };
 				MixBus local;
 				if (voice.active)
-					render_voice(data, voice, buffer.sample_rate, local);
+					render_voice(data, voice, buffer.sample_rate, tempo, local);
 				else
 					for (int ch { }; ch < 2; ++ch) {
 						voice.tail[ch] *= .99f;
@@ -353,7 +353,7 @@ public:
 
 			if (!m_offline && m_note_voice.active) {
 				MixBus audition;
-				render_voice(data, m_note_voice, buffer.sample_rate, audition);
+				render_voice(data, m_note_voice, buffer.sample_rate, tempo, audition);
 				float const fade {
 					CL::Math::min(1.f,
 					    float(m_note_frames) / (buffer.sample_rate * .01f)),
@@ -1215,7 +1215,7 @@ private:
 	}
 
 	void render_voice(
-	    AppData const &data, Voice &voice, u32 rate, MixBus &buses)
+	    AppData const &data, Voice &voice, u32 rate, double tempo, MixBus &buses)
 	{
 		auto const &instrument { data.project.instruments[voice.instrument] };
 		if (voice.type != instrument.type || !voice.processor) {
@@ -1226,8 +1226,7 @@ private:
 		InstrumentFrame frame;
 		voice.active
 		    = (*voice.processor)->render(instrument.parameters, rate, frame);
-		update_mods(voice, instrument, rate,
-		    data.project.project_config.get_byte("tempo").unwrap());
+		update_mods(voice, instrument, rate, tempo);
 		auto mod {
 			[&](ModTarget target) {
 			    return voice.mod_values[static_cast<usize>(target)];
