@@ -365,6 +365,38 @@ inline SaveResult save(
 }
 
 inline auto load(ProjectData &data, InstrumentRegistry const &registry,
+    CL::Span<char const> bytes, CL::PathView directory) -> bool
+{
+	constexpr usize header_size { sizeof(magic) + 1 };
+	if (bytes.size() < header_size)
+		return false;
+
+	for (usize i { }; i < sizeof(magic); ++i)
+		if (bytes[i] != magic[i])
+			return false;
+
+	if (static_cast<u8>(bytes[sizeof(magic)]) != current_version)
+		return false;
+
+	CL::Box<ProjectData> candidate { registry };
+	Reader reader {
+		CL::Span<char const>(
+		    bytes.data() + header_size, bytes.size() - header_size),
+	};
+	if (!transfer(reader, *candidate, directory, &registry)
+	    || reader.position != reader.bytes.size())
+		return false;
+
+	// Invalidate cached sample voices before replacing the project.
+	for (usize i { }; i < data.instruments.size(); ++i)
+		candidate->instruments[i].sample.generation
+		    = data.instruments[i].sample.generation + 1;
+
+	data = CL::move(*candidate);
+	return true;
+}
+
+inline auto load(ProjectData &data, InstrumentRegistry const &registry,
     CL::Path const &path) -> bool
 {
 	// Limit allocations from malformed project files.
@@ -397,34 +429,8 @@ inline auto load(ProjectData &data, InstrumentRegistry const &registry,
 			bytes.push(buffer[i]);
 	}
 
-	constexpr usize header_size { sizeof(magic) + 1 };
-	if (bytes.size() < header_size)
-		return false;
-
-	for (usize i { }; i < sizeof(magic); ++i)
-		if (bytes[i] != magic[i])
-			return false;
-
-	if (static_cast<u8>(bytes[sizeof(magic)]) != current_version)
-		return false;
-
-	CL::Box<ProjectData> candidate { registry };
-	Reader reader {
-		CL::Span<char const>(
-		    bytes.data() + header_size, bytes.size() - header_size),
-	};
-	auto directory { path.parent_path() };
-	if (!transfer(reader, *candidate, directory, &registry)
-	    || reader.position != reader.bytes.size())
-		return false;
-
-	// Invalidate cached sample voices before replacing the project.
-	for (usize i { }; i < data.instruments.size(); ++i)
-		candidate->instruments[i].sample.generation
-		    = data.instruments[i].sample.generation + 1;
-
-	data = CL::move(*candidate);
-	return true;
+	return load(data, registry,
+	    CL::Span<char const>(bytes.data(), bytes.size()), path.parent_path());
 }
 
 } // namespace ProjectIO

@@ -16,7 +16,6 @@ target_sources(core PUBLIC
         InputManager.cppm
         screens/Screen.cppm
         screens/ScreenManager.cppm
-        project/Demo.cppm
         ui/Grid.cppm
         screens/InstrumentScreens.cppm
         screens/ProjectScreens.cppm

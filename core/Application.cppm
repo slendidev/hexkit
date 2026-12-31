@@ -6,7 +6,6 @@ import :AppData;
 import :AudioEngine;
 import :Backend;
 import :Config;
-import :Demo;
 import :Font;
 import :FilePicker;
 import :Project;
@@ -20,6 +19,10 @@ export namespace HexKit {
 
 char const FONT_DATA[] {
 #embed "font.hex"
+};
+
+char const DEMO_DATA[] {
+#embed "Demo.prj"
 };
 
 struct Application {
@@ -91,7 +94,9 @@ struct Application {
 			m_screens.add_return_transition(mixer, Direction::Up, *page);
 		}
 
-		populate_demo(m_data.project);
+		if (!ProjectIO::load(m_data.project, m_data.instrument_types,
+		        CL::Span<char const>(DEMO_DATA, sizeof(DEMO_DATA)), { }))
+			CL::panic("Failed to load the embedded demo project");
 	}
 
 	Application(Application const &) = delete;
