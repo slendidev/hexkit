@@ -14,8 +14,9 @@ namespace {
 struct SDLBackend final : Backend {
 	bool init() noexcept override
 	{
-		if (!SDL_Init(SDL_INIT_VIDEO)) {
+		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
 			SDL_Log("SDL_Init: %s", SDL_GetError());
+
 			return false;
 		}
 
@@ -24,6 +25,7 @@ struct SDLBackend final : Backend {
 		        &m_renderer)) {
 			SDL_Log("Window creation: %s", SDL_GetError());
 			SDL_Quit();
+
 			return false;
 		}
 
@@ -33,19 +35,53 @@ struct SDLBackend final : Backend {
 		    SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
 		if (!m_main_tex) {
 			SDL_Log("Texture creation: %s", SDL_GetError());
+
 			return false;
 		}
+
 		if (!SDL_SetTextureScaleMode(m_main_tex, SDL_SCALEMODE_NEAREST)) {
 			SDL_Log("Texture scale mode: %s", SDL_GetError());
+
 			return false;
 		}
+
 		SDL_SetTextureBlendMode(m_main_tex, SDL_BLENDMODE_NONE);
+
+		SDL_AudioSpec spec { SDL_AUDIO_F32, 2, 48000 };
+		m_audio = SDL_OpenAudioDeviceStream(
+		    SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+		if (!m_audio) {
+			SDL_Log("Audio initialization: %s", SDL_GetError());
+
+			return false;
+		}
+
+		// OpenAudioDeviceStream starts paused. Prime the queue before starting
+		// the device so the first callback cannot underrun.
+		for (int i { 0 }; i < 4; ++i) {
+			if (!SDL_PutAudioStreamData(
+			        m_audio, m_audio_buffer, sizeof(m_audio_buffer))) {
+				SDL_Log("Audio priming: %s", SDL_GetError());
+				return false;
+			}
+		}
+
+		if (!SDL_ResumeAudioStreamDevice(m_audio)) {
+			SDL_Log("Audio resume: %s", SDL_GetError());
+			return false;
+		}
+
+		auto const device { SDL_GetAudioStreamDevice(m_audio) };
+		auto const *name { SDL_GetAudioDeviceName(device) };
+		SDL_Log("Audio playback: driver=%s, device=%s",
+		    SDL_GetCurrentAudioDriver(), name ? name : "unknown");
 
 		return true;
 	}
 
 	void uninit() noexcept override
 	{
+		SDL_DestroyAudioStream(m_audio);
 		SDL_DestroyRenderer(m_renderer);
 		SDL_DestroyWindow(m_window);
 		SDL_Quit();
@@ -56,6 +92,7 @@ struct SDLBackend final : Backend {
 		m_should_close = false;
 
 		SDL_Event event;
+
 		while (SDL_PollEvent(&event)) {
 			if (event.type == SDL_EVENT_QUIT)
 				m_should_close = true;
@@ -103,12 +140,13 @@ struct SDLBackend final : Backend {
 				case SDLK_F11:
 				case SDLK_F:
 					if (!event.key.down) {
-						auto flags = SDL_GetWindowFlags(m_window);
+						auto const flags { SDL_GetWindowFlags(m_window) };
 						if (flags & SDL_WINDOW_FULLSCREEN)
 							SDL_SetWindowFullscreen(m_window, false);
 						else
 							SDL_SetWindowFullscreen(m_window, true);
 					}
+
 					break;
 				case SDLK_MINUS:
 					if (!event.key.down) {
@@ -116,6 +154,7 @@ struct SDLBackend final : Backend {
 						if (m_scale == 0)
 							m_scale = 4;
 					}
+
 					break;
 				case SDLK_EQUALS:
 					if (!event.key.down) {
@@ -123,6 +162,7 @@ struct SDLBackend final : Backend {
 						if (m_scale == 5)
 							m_scale = 1;
 					}
+
 					break;
 				}
 
@@ -187,18 +227,18 @@ struct SDLBackend final : Backend {
 		int w, h;
 		SDL_GetCurrentRenderOutputSize(m_renderer, &w, &h);
 
-		float const scale_x = (float)w / SCREEN_W;
-		float const scale_y = (float)h / SCREEN_H;
-		float scale = scale_x < scale_y ? scale_x : scale_y;
+		float const scale_x { (float)w / SCREEN_W };
+		float const scale_y { (float)h / SCREEN_H };
+		float const scale { scale_x < scale_y ? scale_x : scale_y };
 
-		SDL_FRect src {
+		SDL_FRect const src {
 			.x = 0,
 			.y = 0,
 			.w = SCREEN_W,
 			.h = SCREEN_H,
 		};
 
-		SDL_FRect dst {
+		SDL_FRect const dst {
 			.x = (w - SCREEN_W * scale) * 0.5f,
 			.y = (h - SCREEN_H * scale) * 0.5f,
 			.w = SCREEN_W * scale,
@@ -214,14 +254,36 @@ struct SDLBackend final : Backend {
 	[[nodiscard]]
 	virtual AudioBufferView acquire_audio_buffer() noexcept override
 	{
-		return { };
+		if (!m_audio)
+			return { };
+
+		int const queued { SDL_GetAudioStreamQueued(m_audio) };
+		if (queued < 0) {
+			SDL_Log("Audio queue: %s", SDL_GetError());
+
+			return { };
+		}
+
+		if (queued >= 4096 * 2 * int(sizeof(float)))
+			return { };
+
+		return { CL::Span<float>(m_audio_buffer, 1024 * 2), 48000, 2 };
 	}
 
-	virtual void submit_audio(usize frames) noexcept override { }
+	virtual void submit_audio(usize frames) noexcept override
+	{
+		if (m_audio && frames <= 1024
+		    && !SDL_PutAudioStreamData(
+		        m_audio, m_audio_buffer, int(frames * 2 * sizeof(float))))
+			SDL_Log("Audio submission: %s", SDL_GetError());
+	}
 
 private:
 	bool m_should_close { };
 	InputState m_input_state { };
+
+	SDL_AudioStream *m_audio { nullptr };
+	float m_audio_buffer[1024 * 2] { };
 
 	SDL_Window *m_window { nullptr };
 	SDL_Renderer *m_renderer { nullptr };
