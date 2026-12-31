@@ -1,0 +1,436 @@
+export module HexKit:Grid;
+
+import CommonLib;
+import smath;
+
+import :AppData;
+import :Backend;
+import :Config;
+import :Font;
+import :InputManager;
+import :Instruments;
+import :Renderer;
+import :Screen;
+import :Sample;
+
+namespace HexKit {
+struct Cursor {
+	int row { };
+	int column { };
+
+	void update(InputManager const &input, int rows, int columns)
+	{
+		if (input.held(&InputState::mod) || input.held(&InputState::enter)
+		    || input.held(&InputState::alt))
+			return;
+
+		if (input.repeated(&InputState::up) && row > 0)
+			--row;
+		if (input.repeated(&InputState::down) && row + 1 < rows)
+			++row;
+		if (input.repeated(&InputState::left) && column > 0)
+			--column;
+		if (input.repeated(&InputState::right) && column + 1 < columns)
+			++column;
+	}
+};
+
+struct EmptyCellTap {
+	u64 last_ms { };
+	int row { -1 }, column { -1 };
+	bool was_empty { };
+
+	auto update(InputManager const &input, Cursor const &cursor, bool empty)
+	    -> bool
+	{
+		if (!input.pressed(&InputState::enter) || input.held(&InputState::mod))
+			return false;
+
+		auto const now_ms { input.time_ms() };
+		bool const twice {
+			was_empty && row == cursor.row && column == cursor.column
+			    && now_ms >= last_ms && now_ms - last_ms < 400,
+		};
+		last_ms = now_ms;
+		row = cursor.row;
+		column = cursor.column;
+		was_empty = empty && !twice;
+
+		return twice;
+	}
+};
+
+export struct GridEditor {
+	u8 last[9] { };
+	u8 value { };
+	bool editing { };
+	bool started_empty { };
+
+	static auto reset_pressed(InputManager const &input) -> bool
+	{
+		return input.held(&InputState::enter)
+		    && (input.pressed(&InputState::alt)
+		        || (input.pressed(&InputState::enter)
+		            && input.held(&InputState::alt)));
+	}
+
+	void update_bool(InputManager const &input, bool &value, bool default_value)
+	{
+		if (reset_pressed(input))
+			value = default_value;
+		else if (input.pressed(&InputState::enter)
+		    && !input.held(&InputState::mod))
+			value = !value;
+	}
+
+	template<typename Set, typename Clear>
+	void update(InputManager const &input, int column, CL::Option<u8> current,
+	    Set set, Clear clear, int max = 255, int min = 0,
+	    int vertical_step = 16)
+	{
+		if (!input.held(&InputState::enter)) {
+			editing = false;
+			return;
+		}
+
+		if (input.pressed(&InputState::enter)
+		    && !input.held(&InputState::mod)) {
+			editing = true;
+			started_empty = current.is_none();
+			if (reset_pressed(input)) {
+				clear();
+				editing = false;
+				return;
+			}
+
+			value = current.is_some() ? *current : last[column];
+			if (value < min && current.is_none())
+				value = static_cast<u8>(min);
+			last[column] = value;
+			if (current.is_none())
+				set(value);
+		}
+
+		if (!editing)
+			return;
+
+		if (reset_pressed(input)) {
+			clear();
+			editing = false;
+			return;
+		}
+
+		int next { value };
+		if (input.repeated(&InputState::left))
+			--next;
+		if (input.repeated(&InputState::right))
+			++next;
+		if (input.repeated(&InputState::up))
+			next += vertical_step;
+		if (input.repeated(&InputState::down))
+			next -= vertical_step;
+		if (next == value)
+			return;
+
+		if (next < min)
+			next = min;
+		if (next > max)
+			next = max;
+		if (next != value) {
+			value = static_cast<u8>(next);
+			last[column] = value;
+			set(value);
+		}
+	}
+};
+
+struct Column {
+	CL::StringView name;
+	float width;
+};
+
+void draw_text(
+    ScreenContext &ctx, CL::StringView text, smath::Vec2 pos, CL::Color<> color)
+{
+	ctx.renderer.draw_string(color, ctx.font, text, pos);
+}
+
+auto id_value(auto id) -> CL::Option<u8>
+{
+	return id.value == empty_value ? CL::Option<u8> { }
+	                               : CL::Option<u8> { id.value };
+}
+
+struct GridCell {
+	ScreenContext &ctx;
+	smath::Vec2 pos;
+	bool selected { };
+	CL::Option<CL::Color<>> foreground { };
+
+	void text(CL::StringView value, bool muted = false) const
+	{
+		if (selected)
+			ctx.draw_cursor(pos, ctx.renderer.measure_string(value));
+		auto color { foreground ? *foreground : ctx.palette.foreground };
+		if (muted)
+			color = ctx.palette.muted;
+		draw_text(ctx, value, pos, color);
+	}
+
+	void byte(CL::Option<u8> value, bool muted = false) const
+	{
+		char const label[] {
+			value.is_some() ? hex_digits[*value >> 4] : '-',
+			value.is_some() ? hex_digits[*value & 0xf] : '-',
+		};
+		text(CL::StringView(label, sizeof(label)), muted || value.is_none());
+	}
+
+	void note(CL::Option<u8> value) const
+	{
+		if (value.is_some() && *value == note_off) {
+			text("OFF");
+			return;
+		}
+
+		if (value.is_none() || *value > 127) {
+			text("---", true);
+			return;
+		}
+
+		static constexpr char names[] { "CCDDEFFGGAAB" };
+		static constexpr char accidentals[] { "-#-#--#-#-#-" };
+		auto const pitch { *value % 12 };
+		auto const octave { *value / 12 - 1 };
+		char const label[] {
+			names[pitch],
+			accidentals[pitch],
+			octave < 0 ? '-' : static_cast<char>('0' + octave),
+			'1',
+		};
+		text(CL::StringView(label, octave < 0 ? 4 : 3));
+	}
+
+	void effect_name(Effect const &effect) const
+	{
+		if (effect.id == empty_value)
+			text("---", true);
+		else if (effect.id == effect_volume)
+			text("VOL");
+		else if (effect.id == effect_hop)
+			text("HOP");
+		else if (effect.id == effect_tho)
+			text("THO");
+		else
+			byte(effect.id);
+	}
+
+private:
+	static constexpr char hex_digits[] { "0123456789ABCDEF" };
+};
+
+template<unsigned N>
+void draw_grid(ScreenContext &ctx, Cursor &cursor, Column const (&columns)[N],
+    int rows, auto draw_cell, int first_row = 0, bool phrase_rows = false,
+    bool update_cursor = true, bool rate_row = false)
+{
+	auto const foreground { ctx.palette.foreground };
+
+	auto const heading_color { ctx.palette.muted };
+
+	auto const cursor_color { ctx.palette.accent };
+
+	auto const secondary_color { ctx.palette.secondary };
+
+	if (update_cursor)
+		cursor.update(ctx.input, rows, N);
+
+	float x { 48 };
+
+	for (auto const &column : columns) {
+		draw_text(ctx, column.name, { x, 32 }, heading_color);
+		x += column.width;
+	}
+
+	for (int row { }; row < rows; ++row) {
+		float const y { 48.f + 12.f * row };
+		auto row_color { foreground };
+		if (cursor.row == row)
+			row_color = cursor_color;
+		else if (phrase_rows && (first_row + row) % 4 == 0)
+			row_color = secondary_color;
+		if (rate_row && row == 16)
+			draw_text(ctx, "RT", { 16, y }, row_color);
+		else
+			GridCell {
+				ctx, { 16, y }, false, CL::Option<CL::Color<>> { row_color }
+			}.byte(static_cast<u8>(first_row + row));
+		x = 48;
+
+		for (unsigned column { }; column < N; ++column) {
+			bool const selected {
+				cursor.row == row && cursor.column == static_cast<int>(column),
+			};
+			draw_cell(row, column, GridCell { ctx, { x, y }, selected });
+			x += columns[column].width;
+		}
+	}
+}
+
+export enum class FieldAlignment { Left, Right };
+export struct Field {
+	FieldAlignment alignment { FieldAlignment::Right };
+	// The callback receives the current value's formatted representation.
+	CL::Function<CL::String(CL::StringView) const> hint;
+
+	void update_hint(
+	    ScreenContext &ctx, bool selected, CL::StringView value) const
+	{
+		if (selected && hint)
+			ctx.data.status_hint = hint(value);
+	}
+};
+
+export struct ByteField : Field {
+	float value_gap { 4 };
+	CL::Function<CL::String(u8) const> formatter;
+	static void update(GridEditor &editor, InputManager const &input, u8 &value,
+	    u8 default_value, int min, int max)
+	{
+		editor.update(
+		    input, 0, value, [&](u8 v) { value = v; },
+		    [&] { value = default_value; }, max, min);
+	}
+
+	void draw(
+	    ScreenContext &ctx, smath::Vec2 anchor, u8 value, bool selected) const
+	{
+		auto const muted { ctx.palette.muted };
+		auto const hex { CL::format("{:02X}", value) };
+		auto const formatted {
+			formatter ? formatter(value) : CL::format("{}", value),
+		};
+		float const width { ctx.renderer.measure_string(hex.view()).x() };
+		float const x {
+			alignment == FieldAlignment::Right ? anchor.x() - width
+			                                   : anchor.x(),
+		};
+		GridCell { ctx, { x, anchor.y() }, selected }.text(hex.view());
+		float const hint_x {
+			alignment == FieldAlignment::Right ? x - value_gap
+			        - ctx.renderer.measure_string(formatted.view()).x()
+			                                   : x + width + value_gap,
+		};
+		draw_text(ctx, formatted.view(), { hint_x, anchor.y() }, muted);
+		update_hint(ctx, selected, formatted.view());
+	}
+};
+
+export struct ColorField : Field {
+	static void update(GridEditor &editor, InputManager const &input,
+	    CL::Color<> &value, CL::Color<> default_value, int component)
+	{
+		auto channels { value.as_rgba8() };
+		auto const defaults { default_value.as_rgba8() };
+		auto set {
+			[&](u8 v) {
+			    channels[component] = v;
+			    value = CL::Color<>(
+			        channels[0], channels[1], channels[2], channels[3]);
+			},
+		};
+		editor.update(input, component, channels[component], set,
+		    [&] { set(defaults[component]); });
+	}
+
+	void draw(ScreenContext &ctx, smath::Vec2 anchor, CL::Color<> value,
+	    bool selected, int component) const
+	{
+		auto const bg { ctx.palette.background };
+		auto channels { value.as_rgba8() };
+		float const x {
+			alignment == FieldAlignment::Right ? anchor.x() - 48.f : anchor.x(),
+		};
+
+		for (int n { 0 }; n < 3; ++n) {
+			auto const hex { CL::format("{:02X}", channels[n]) };
+			GridCell { ctx, { x + n * 16.f, anchor.y() },
+				selected && component == n }
+			    .text(hex.view());
+		}
+
+		float const swatch { alignment == FieldAlignment::Right ? x - 8 : x + 48 };
+		ctx.renderer.draw_rectangle(value, { swatch, anchor.y() }, { 8, 8 });
+		ctx.renderer.draw_rectangle_outline(bg.brightness() > 0.5f
+		        ? CL::Color<>::black()
+		        : CL::Color<>::white(),
+		    { swatch, anchor.y() }, { 8, 8 });
+		auto const text {
+			CL::format(
+			    "#{:02X}{:02X}{:02X}", channels[0], channels[1], channels[2]),
+		};
+		update_hint(ctx, selected, text.view());
+	}
+};
+
+export struct BoolField : Field {
+	static void update(GridEditor &editor, InputManager const &input,
+	    bool &value, bool default_value)
+	{
+		editor.update_bool(input, value, default_value);
+	}
+
+	void draw(
+	    ScreenContext &ctx, smath::Vec2 anchor, bool value, bool selected) const
+	{
+		CL::StringView const text { value ? "ON" : "OFF" };
+		float const x {
+			alignment == FieldAlignment::Right
+			    ? anchor.x() - ctx.renderer.measure_string(text).x()
+			    : anchor.x(),
+		};
+		GridCell { ctx, { x, anchor.y() }, selected }.text(text);
+		update_hint(ctx, selected, text);
+	}
+};
+
+struct ConfigField {
+	GridEditor editor;
+	ByteField byte_field;
+	ColorField color_field;
+	BoolField bool_field;
+
+	void update(InputManager const &input, ConfigValue &entry, int component)
+	{
+		if (auto byte { entry.value.get<u8>() }; byte)
+			byte_field.update(editor, input, *byte,
+			    *entry.default_value.get<u8>(), entry.min, entry.max);
+		else if (auto color { entry.value.get<CL::Color<>>() }; color)
+			color_field.update(editor, input, *color,
+			    *entry.default_value.get<CL::Color<>>(), component);
+		else if (auto flag { entry.value.get<bool>() }; flag)
+			bool_field.update(
+			    editor, input, *flag, *entry.default_value.get<bool>());
+	}
+
+	void draw(ScreenContext &ctx, ConfigValue const &entry, CL::StringView name,
+	    float y, bool active, int component)
+	{
+		auto hint {
+			[label = CL::String(name)](CL::StringView value) {
+			    return CL::format("{}: {}", label, value);
+			},
+		};
+		byte_field.hint = CL::Function<CL::String(CL::StringView) const>(hint);
+		color_field.hint = CL::Function<CL::String(CL::StringView) const>(hint);
+		bool_field.hint = CL::Function<CL::String(CL::StringView) const>(hint);
+		smath::Vec2 const right { 304, y };
+		if (auto byte { entry.value.get<u8>() }; byte)
+			byte_field.draw(ctx, right, *byte, active);
+		else if (auto color { entry.value.get<CL::Color<>>() }; color)
+			color_field.draw(ctx, right, *color, active, component);
+		else if (auto flag { entry.value.get<bool>() }; flag)
+			bool_field.draw(ctx, right, *flag, active);
+	}
+};
+}
