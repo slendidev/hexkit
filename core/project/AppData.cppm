@@ -2,6 +2,8 @@ export module HexKit:AppData;
 
 import CommonLib;
 import :Config;
+import :Instruments;
+import :Sample;
 
 export namespace HexKit {
 
@@ -11,6 +13,7 @@ inline constexpr u8 note_off { 0xfe };
 struct ChainId {
 	u8 value { empty_value };
 };
+
 struct PhraseId {
 	u8 value { empty_value };
 };
@@ -18,9 +21,10 @@ struct PhraseId {
 struct InstrumentId {
 	u8 value { empty_value };
 };
-struct TableId {
-	u8 value { empty_value };
-};
+
+inline constexpr u8 effect_volume { 0x00 };
+inline constexpr u8 effect_hop { 0x01 };
+inline constexpr u8 effect_tho { 0x02 };
 
 struct Effect {
 	u8 id { empty_value };
@@ -42,27 +46,214 @@ struct PhraseStep : PatternStep {
 	InstrumentId instrument;
 };
 
-struct Instrument {
-	TableId table;
+enum class PlaybackMode { Song, Chain, Phrase };
+
+struct PlaybackRequest {
+	PlaybackMode mode { PlaybackMode::Song };
+	u8 song_row { }, track { }, chain_row { };
+	ChainId chain;
+	PhraseId phrase;
 };
 
-struct AppData {
-	AppData() { project_config.register_byte("tempo", "Tempo", 120, 1, 255); }
+struct TrackPlayhead {
+	u8 sounding_note { empty_value };
+	bool active { };
+	u8 song_row { }, chain_row { }, phrase_row { };
+	ChainId chain;
+	PhraseId phrase;
+	bool table_active { };
+	InstrumentId table_instrument;
+	u8 table_row { };
+	CL::Array<u8, 3> table_fx_rows { };
+};
+
+struct TableStep {
+	u8 transpose { };
+	bool transpose_set { };
+	u8 volume { empty_value };
+	CL::Array<Effect, 3> effects { };
+};
+
+enum class ModType : u8 { Off, Ahd, Adsr, Drum, Lfo, Trig, Tracking, Count };
+enum class ModTarget : u8 {
+	Volume,
+	Pan,
+	Cutoff,
+	Resonance,
+	Dry,
+	Chorus,
+	Delay,
+	Reverb,
+	ModAmount,
+	ModRate,
+	ModBoth,
+	Count
+};
+
+struct InstrumentMod {
+	u8 type { };
+	u8 target { };
+	u8 depth { 255 };
+	u8 attack { }, hold { }, decay { 24 }, sustain { 192 }, release { 24 };
+	u8 peak { 16 }, oscillator { }, trigger { 1 }, frequency { 4 }, source { };
+	u8 low { }, high { 127 };
+};
+
+struct Instrument {
+	CL::Array<InstrumentMod, 4> mods { };
+	CL::Array<TableStep, 16> table { };
+	CL::Array<u8, 3> table_fx_rates { 1, 1, 1 };
+	usize type { };
+	CL::FixedString<12> name;
+	bool transpose { true };
+	u8 table_tick { 1 };
+	ParameterStore parameters;
+	CL::Path sample_path;
+	SampleData sample;
+};
+
+struct ProjectData {
+	explicit ProjectData(InstrumentRegistry const &instrument_types)
+	{
+		project_name = CL::FixedString<12>("NeonHaze");
+		project_config.register_byte("tempo", "Tempo", 120, 1, 255);
+
+		for (usize i { 0 }; i < instruments.size(); ++i)
+			instruments[i].parameters.reset(instrument_types[0].parameters);
+	}
+
+	void randomize_name(u64 seed)
+	{
+		constexpr char const *adjectives[] {
+			"Neon",
+			"Feral",
+			"Ghost",
+			"Lunar",
+			"Solar",
+			"Velvet",
+			"Silent",
+			"Acid",
+			"Rusty",
+			"Pale",
+			"Wild",
+			"Void",
+			"Dark",
+			"Glass",
+			"Vivid",
+			"Lost",
+		};
+		constexpr char const *nouns[] {
+			"Echo",
+			"Haze",
+			"Pulse",
+			"Bloom",
+			"Dusk",
+			"Waves",
+			"Drift",
+			"Frost",
+			"Orbit",
+			"Storm",
+			"Dream",
+			"Noise",
+			"Dust",
+			"Flare",
+			"Rift",
+			"Ember",
+		};
+		CL::Random random { seed };
+		auto const adjective {
+			random.below(sizeof(adjectives) / sizeof(*adjectives)),
+		};
+		auto const noun { random.below(sizeof(nouns) / sizeof(*nouns)) };
+		auto const generated {
+			CL::format("{}{}", CL::StringView(adjectives[adjective]),
+			    CL::StringView(nouns[noun])),
+		};
+		project_name = CL::FixedString<12>(generated.view());
+	}
 
 	static constexpr int song_rows { 16 };
 	static constexpr int tracks { 8 };
 	static constexpr int pattern_rows { 16 };
 
+	struct MixerChannel {
+		u8 volume { 255 }, pan { 128 }, chorus { 255 }, delay { 255 },
+		    reverb { 255 };
+		u8 dj_filter { 128 };
+		bool mute { }, solo { };
+	};
+	static auto dj_cutoff(u8 value) -> double
+	{
+		return 20.0
+		    * CL::Math::pow(
+		        1000.0, value < 128 ? value / 127.0 : (value - 129) / 126.0);
+	}
+
+	CL::Array<MixerChannel, tracks> mixer { };
+	u8 master_volume { 255 };
+
 	using Chain = CL::Array<ChainStep, pattern_rows>;
 	using Phrase = CL::Array<PhraseStep, pattern_rows>;
-	using Table = CL::Array<PatternStep, pattern_rows>;
 
 	CL::Array<CL::Array<ChainId, tracks>, song_rows> song { };
 	CL::Array<Chain, 256> chains { };
 	CL::Array<Phrase, 256> phrases { };
-	CL::Array<Table, 256> tables { };
 	CL::Array<Instrument, 256> instruments { };
+	auto name_without_empty_cells() const -> CL::FixedString<12>
+	{
+		char chars[12] { };
+		usize length { };
+
+		for (usize i { }; i < project_name.size(); ++i) {
+			char c { project_name.data()[i] };
+			if (c != '-' && c != ' ')
+				chars[length++] = c;
+		}
+
+		return CL::FixedString<12>(CL::StringView(chars, length));
+	}
+
+	CL::FixedString<12> project_name;
 	ConfigStore project_config;
+	i8 transpose { };
 };
 
+struct AppData {
+	AppData()
+	    : instrument_types { make_registry() }
+	    , project { instrument_types }
+	{
+	}
+
+	static auto make_registry() -> InstrumentRegistry
+	{
+		InstrumentRegistry registry;
+		register_builtin_instruments(registry);
+		return registry;
+	}
+
+	InstrumentRegistry instrument_types;
+	ProjectData project;
+	bool playing { };
+	struct NotePreview {
+		u8 instrument, note, velocity;
+	};
+	CL::Option<NotePreview> note_preview;
+	u8 selected_song_row { }, selected_song_track { }, selected_chain_row { };
+	ChainId selected_chain;
+	InstrumentId focused_instrument { 0 };
+	CL::Array<TrackPlayhead, ProjectData::tracks> playheads { };
+	float channel_peaks[ProjectData::tracks][2] { };
+	CL::String status_hint;
+	bool file_picker_requested { };
+	bool file_picker_completed { };
+	bool file_picker_accepted { };
+	CL::Path file_picker_path;
+	CL::String file_picker_title { "Select file" };
+	CL::String file_picker_extension;
+	CL::Path file_picker_initial_directory { "." };
+	enum class ProjectAction { None, Save, Load, Render, New };
+	ProjectAction project_action { };
+	CL::String project_message;
+};
 }

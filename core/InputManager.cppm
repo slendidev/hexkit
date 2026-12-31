@@ -1,8 +1,6 @@
-module;
-
-#include <chrono>
-
 export module HexKit:InputManager;
+
+import CommonLib;
 
 import :Backend;
 
@@ -11,22 +9,24 @@ export namespace HexKit {
 enum class Direction { Up, Down, Left, Right };
 
 struct InputManager {
-	void update(InputState const &state) noexcept
+	void update(InputState const &state, u64 time_ms) noexcept
 	{
 		m_previous = m_current;
 		m_current = state;
-		auto const now { std::chrono::steady_clock::now() };
+		m_now_ms = time_ms;
+
 		for (unsigned i { }; i < 4; ++i) {
 			bool const down { m_current.*buttons[i] };
 			m_repeat[i] = false;
 			if (!down)
 				continue;
+
 			if (!(m_previous.*buttons[i])) {
 				m_repeat[i] = true;
-				m_next_repeat[i] = now + std::chrono::milliseconds(350);
-			} else if (now >= m_next_repeat[i]) {
+				m_next_repeat[i] = time_ms + 350;
+			} else if (time_ms >= m_next_repeat[i]) {
 				m_repeat[i] = true;
-				m_next_repeat[i] = now + std::chrono::milliseconds(75);
+				m_next_repeat[i] = time_ms + 75;
 			}
 		}
 	}
@@ -49,13 +49,15 @@ struct InputManager {
 		return pressed(button);
 	}
 
+	[[nodiscard]] auto time_ms() const noexcept -> u64 { return m_now_ms; }
+
 private:
 	static constexpr bool InputState::*buttons[] { &InputState::up,
 		&InputState::down, &InputState::left, &InputState::right };
 	bool m_repeat[4] { };
-	std::chrono::steady_clock::time_point m_next_repeat[4] { };
+	u64 m_next_repeat[4] { };
+	u64 m_now_ms { };
 	InputState m_previous { };
 	InputState m_current { };
 };
-
 }

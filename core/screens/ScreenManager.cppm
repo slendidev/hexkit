@@ -45,11 +45,13 @@ public:
 			        auto arg {
 				        (static_cast<From const &>(from).*provider)(data),
 			        };
+
 			        if (arg.is_none())
 				        return false;
 
 			        from.leave();
 			        to.enter(*arg);
+
 			        return true;
 		        },
 		    });
@@ -62,6 +64,7 @@ public:
 		        &entry_for(to),
 		        [&from](AppData const &) {
 			        from.leave();
+
 			        return true;
 		        },
 		    });
@@ -72,10 +75,54 @@ public:
 		add_edge(entry_for(from), direction, { &entry_for(to), { } });
 	}
 
+	auto playback_request(AppData const &data) const -> PlaybackRequest
+	{
+		return m_active.entry ? m_active.entry->screen->playback_request(data)
+		                      : PlaybackRequest { };
+	}
+
 	void tick(ScreenContext &ctx)
 	{
 		if (!m_active.entry)
 			return;
+
+		auto &screen { *m_active.entry->screen };
+		if (ctx.input.pressed(&InputState::enter)
+		    && !ctx.input.held(&InputState::mod)
+		    && !ctx.input.held(&InputState::alt)) {
+			if (auto selected { screen.pool_selection() }; selected.is_some()) {
+				ctx.data.focused_instrument = *selected;
+
+				while (!m_active.entry->screen->is_instrument_editor()
+				    && !m_history.is_empty()) {
+					m_active.entry->screen->leave();
+					m_active = m_history.last();
+					m_history.pop();
+				}
+
+				if (auto *id { m_active.entry->screen->instrument_focus() })
+					*id = *selected;
+				return;
+			}
+		}
+
+		if (auto *id { screen.instrument_focus() }; id
+		    && ctx.input.held(&InputState::alt)
+		    && !ctx.input.held(&InputState::mod)
+		    && !ctx.input.held(&InputState::enter)) {
+			int delta { };
+			if (ctx.input.repeated(&InputState::left))
+				delta = -1;
+			if (ctx.input.repeated(&InputState::right))
+				delta = 1;
+			if (ctx.input.repeated(&InputState::up))
+				delta = -16;
+			if (ctx.input.repeated(&InputState::down))
+				delta = 16;
+			id->value = static_cast<u8>(
+			    CL::Math::clamp(int(id->value) + delta, 0, 254));
+			ctx.data.focused_instrument = *id;
+		}
 
 		if (ctx.input.held(&InputState::mod)
 		    && !ctx.input.held(&InputState::enter)) {
@@ -85,6 +132,7 @@ public:
 				&InputState::left,
 				&InputState::right,
 			};
+
 			for (unsigned i { }; i < buttons.size(); ++i) {
 				if (ctx.input.pressed(buttons[i])) {
 					move(static_cast<Direction>(i), ctx.data);
@@ -109,8 +157,9 @@ public:
 		if (auto const id { screen.identifier() }; id.is_some()) {
 			static constexpr char digits[] { "0123456789ABCDEF" };
 			char const label[] { digits[*id >> 4], digits[*id & 0xf] };
-			float const x { origin.x() + renderer.measure_string(title).x()
-				+ 8 };
+			float const x {
+				origin.x() + renderer.measure_string(title).x() + 8,
+			};
 			renderer.draw_string(text_color, font,
 			    CL::StringView(label, sizeof(label)), { x, origin.y() });
 		}
@@ -120,6 +169,7 @@ public:
 	    CL::Color<> text_color, CL::Color<> selection_color) const
 	{
 		auto const layout { minimap_layout() };
+
 		for (auto const &frame : layout.iter()) {
 			auto const &screen { *frame.entry->screen };
 			renderer.draw_glyph(
@@ -130,47 +180,141 @@ public:
 		}
 	}
 
-	void draw_keyboard(Renderer &renderer, AppData const &data,
-	    smath::Vec2 minimap_origin, CL::Color<> foreground,
-	    CL::Color<> muted_foreground, CL::Color<> background, CL::Color<> accent) const
+	void draw_keyboard(Renderer &renderer, Font const &font,
+	    AppData const &data, smath::Vec2 minimap_origin, CL::Color<> foreground,
+	    CL::Color<> muted_foreground, CL::Color<> background,
+	    CL::Color<> accent, float left_level, float right_level) const
 	{
 		if (!m_active.entry)
 			return;
-		auto const note { m_active.entry->screen->selected_note(data) };
-		auto const key_color { note.is_some() && *note <= 127
-		    ? foreground : muted_foreground };
-		int const base { note.is_some() && *note <= 127 ? (*note / 12) * 12
-			                                            : 60 };
+
+		auto note { m_active.entry->screen->selected_note(data) };
+		if (data.playing) {
+			note = CL::Option<u8> { };
+
+			for (auto const &head : data.playheads.iter()) {
+				if (head.sounding_note <= 127) {
+					note = CL::Option<u8> { head.sounding_note };
+					break;
+				}
+			}
+		}
+
+		auto const key_color {
+			note.is_some() && *note <= 127 ? foreground : muted_foreground,
+		};
+		int const base {
+			note.is_some() && *note <= 127 ? (*note / 12) * 12 : 60,
+		};
+		auto const selected_key {
+			[&](int offset) {
+			    if (!data.playing)
+				    return note.is_some() && *note == base + offset;
+
+			    // The keyboard spans one octave; fold sounding notes into it.
+			    for (auto const &head : data.playheads.iter())
+				    if (head.sounding_note <= 127
+				        && head.sounding_note % 12 == offset)
+					    return true;
+
+			    return false;
+			},
+		};
+
 		static constexpr int white_notes[] { 0, 2, 4, 5, 7, 9, 11 };
 		static constexpr int black_notes[] { 1, 3, 6, 8, 10 };
 		static constexpr int black_positions[] { 3, 8, 18, 23, 28 };
 		int last_row { 0 };
+
 		for (auto const &frame : minimap_layout().iter()) {
 			if (frame.row > last_row)
 				last_row = frame.row;
 		}
-		smath::Vec2 const keys { minimap_origin.x(),
-			minimap_origin.y() + static_cast<float>(last_row * 8 + 16) };
+
+		smath::Vec2 const keys {
+			minimap_origin.x(),
+			minimap_origin.y() + static_cast<float>(last_row * 8 + 16),
+		};
 
 		for (int i { }; i < 7; ++i) {
-			bool const selected { note.is_some()
-				&& *note == base + white_notes[i] };
-			smath::Vec2 const pos { keys.x() + static_cast<float>(i * 5),
-				keys.y() };
+			bool const selected { selected_key(white_notes[i]) };
+			smath::Vec2 const pos {
+				keys.x() + static_cast<float>(i * 5),
+				keys.y(),
+			};
 			smath::Vec2 const size { i == 6 ? 5.f : 6.f, 14 };
 			if (selected)
 				renderer.draw_rectangle(accent, pos, size);
 			renderer.draw_rectangle_outline(key_color, pos, size);
 		}
+
 		for (int i { }; i < 5; ++i) {
-			bool const selected { note.is_some()
-				&& *note == base + black_notes[i] };
+			bool const selected { selected_key(black_notes[i]) };
 			smath::Vec2 const pos {
-				keys.x() + static_cast<float>(black_positions[i]), keys.y()
+				keys.x() + static_cast<float>(black_positions[i]),
+				keys.y(),
 			};
 			renderer.draw_rectangle(
 			    selected ? accent : background, pos, { 4, 8 });
 			renderer.draw_rectangle_outline(key_color, pos, { 4, 8 });
+		}
+
+		float const levels[] { left_level, right_level };
+
+		for (int channel { }; channel < 2; ++channel) {
+			for (int segment { }; segment < 12; ++segment) {
+				float const threshold {
+					static_cast<float>(segment + 1) / 12.f,
+				};
+				// Quadratic scale gives quiet signals more visible resolution.
+				bool const lit {
+					levels[channel]
+					    >= (segment == 11 ? .90f : threshold * threshold),
+				};
+				auto color { CL::Color<>(0x242424ffu) };
+				if (lit) {
+					if (segment < 9)
+						color = CL::Color<>(0x10b600ffu);
+					else if (segment < 11)
+						color = CL::Color<>(0xe8c400ffu);
+					else
+						color = CL::Color<>(0xff3333ffu);
+				}
+
+				renderer.draw_rectangle(color,
+				    { keys.x() + segment * 3.f,
+				        keys.y() + 17.f + channel * 4.f },
+				    { 2.f, 3.f });
+			}
+		}
+
+		static constexpr char names[] { "CCDDEFFGGAAB" };
+		static constexpr char accidentals[] { "-#-#--#-#-#-" };
+
+		for (int track { }; track < ProjectData::tracks; ++track) {
+			auto const note { data.playheads[track].sounding_note };
+			bool const active { note <= 127 };
+			char label[] {
+				static_cast<char>('1' + track),
+				':',
+				'-',
+				'-',
+				'-',
+				'1',
+			};
+			usize length { 5 };
+			if (active) {
+				int const pitch { note % 12 }, octave { note / 12 - 1 };
+				label[2] = names[pitch];
+				label[3] = accidentals[pitch];
+				label[4] = octave < 0 ? '-' : static_cast<char>('0' + octave);
+				if (octave < 0)
+					length = 6;
+			}
+
+			renderer.draw_string(active ? foreground : muted_foreground, font,
+			    CL::StringView(label, length),
+			    { minimap_origin.x() - 2.f, keys.y() + 28.f + track * 8.f });
 		}
 	}
 
@@ -209,6 +353,7 @@ private:
 			case Direction::Right:
 				return { destination, column + 1, row };
 			}
+
 			return { destination, column, row };
 		}
 	};
@@ -217,15 +362,19 @@ private:
 	    Frame const *parent) -> Transition const *
 	{
 		auto const &edges {
-			source.transitions[static_cast<unsigned>(direction)]
+			source.transitions[static_cast<unsigned>(direction)],
 		};
+
 		Transition const *forward { };
+
 		for (auto const &edge : edges.iter()) {
 			if (!edge.enter && parent && edge.destination == parent->entry)
 				return &edge;
+
 			if (edge.enter)
 				forward = &edge;
 		}
+
 		return forward;
 	}
 
@@ -238,6 +387,7 @@ private:
 			if (m_history[i].entry == source)
 				return &m_history[i - 1];
 		}
+
 		return nullptr;
 	}
 
@@ -249,16 +399,19 @@ private:
 		// Traverse outwards from the active page so shared pages appear on the
 		// nearest route. Return edges follow the real navigation history.
 		CL::ArrayList<Frame> layout { m_active };
+
 		for (usize i { }; i < layout.size(); ++i) {
 			auto const current { layout[i] };
 			auto const *parent { return_frame(current.entry) };
 			auto const &transitions { current.entry->transitions };
+
 			for (unsigned direction { }; direction < transitions.size();
 			    ++direction) {
 				auto const step { static_cast<Direction>(direction) };
 				auto const *edge {
 					transition_for(*current.entry, step, parent),
 				};
+
 				if (!edge
 				    || (edge->enter && contains(m_history, edge->destination)))
 					continue;
@@ -267,6 +420,7 @@ private:
 					edge->enter ? current.step(edge->destination, step)
 					            : *parent,
 				};
+
 				if (!contains(layout, next.entry))
 					layout.push(next);
 			}
@@ -281,12 +435,14 @@ private:
 			if (entry->screen.get() == &screen)
 				return *entry;
 		}
+
 		CL::panic("Screen is not registered with this manager");
 	}
 
 	static void add_edge(Entry &source, Direction direction, Transition edge)
 	{
 		auto &edges { source.transitions[static_cast<unsigned>(direction)] };
+
 		for (auto const &existing : edges.iter()) {
 			if (existing.enter && edge.enter)
 				CL::panic("Direction already has an outgoing transition");
@@ -294,6 +450,7 @@ private:
 			    && existing.destination == edge.destination)
 				CL::panic("Return transition already registered");
 		}
+
 		edges.push(CL::move(edge));
 	}
 
@@ -304,10 +461,11 @@ private:
 			if (frame.entry == entry)
 				return true;
 		}
+
 		return false;
 	}
 
-	void move(Direction direction, AppData const &data)
+	void move(Direction direction, AppData &data)
 	{
 		auto const *parent { return_frame(m_active.entry) };
 		auto const *edge { transition_for(*m_active.entry, direction, parent) };
@@ -318,6 +476,8 @@ private:
 			m_active.entry->screen->leave();
 			m_active = *parent;
 			m_history.pop();
+			if (auto *id { m_active.entry->screen->instrument_focus() })
+				*id = data.focused_instrument;
 			return;
 		}
 
@@ -327,9 +487,11 @@ private:
 			return;
 
 		m_history.push(m_active);
-		if (edge->enter(data))
+		if (edge->enter(data)) {
 			m_active = m_active.step(edge->destination, direction);
-		else
+			if (auto *id { m_active.entry->screen->instrument_focus() })
+				data.focused_instrument = *id;
+		} else
 			m_history.pop();
 	}
 
@@ -337,5 +499,4 @@ private:
 	CL::ArrayList<Frame> m_history;
 	Frame m_active { };
 };
-
 }

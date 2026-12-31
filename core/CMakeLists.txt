@@ -1,4 +1,4 @@
-add_library(core STATIC)
+add_library(core STATIC ../third_party/dr_libs/dr_wav.c)
 
 target_sources(core PUBLIC
     FILE_SET CXX_MODULES FILES
@@ -7,10 +7,19 @@ target_sources(core PUBLIC
         Config.cppm
         ui/Font.cppm
         ui/Renderer.cppm
+        audio/Sample.cppm
+        audio/AudioEngine.cppm
+        ui/FilePicker.cppm
+        audio/Instruments.cppm
         project/AppData.cppm
+        project/Project.cppm
         InputManager.cppm
         screens/Screen.cppm
         screens/ScreenManager.cppm
+        project/Demo.cppm
+        ui/Grid.cppm
+        screens/InstrumentScreens.cppm
+        screens/ProjectScreens.cppm
         screens/TrackerScreens.cppm
         Application.cppm
 )

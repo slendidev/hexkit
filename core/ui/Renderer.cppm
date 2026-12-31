@@ -1,7 +1,3 @@
-module;
-
-#include <chrono>
-
 export module HexKit:Renderer;
 
 import CommonLib;
@@ -23,15 +19,17 @@ struct Renderer {
 
 	/// @brief Swap the framebuffer and return the display framebuffer.
 	[[nodiscard]]
-	auto swap() noexcept -> Framebuffer &
+	auto swap(u64 time_ns) noexcept -> Framebuffer &
 	{
-		auto const now { Clock::now() };
-
-		m_dt = std::chrono::duration<float>(now - m_last_swap).count();
-		m_last_swap = now;
+		m_dt = m_has_swapped && time_ns >= m_last_swap
+		    ? static_cast<float>(time_ns - m_last_swap) / 1000000000.f
+		    : 0.f;
+		m_last_swap = time_ns;
+		m_has_swapped = true;
 
 		auto &ret { work_fb() };
 		m_current = (m_current + 1) % 2;
+
 		return ret;
 	}
 
@@ -56,6 +54,19 @@ struct Renderer {
 			pixel = color;
 	}
 
+	/// @brief Draw a single pixel, clipped to the framebuffer.
+	void put_pixel(CL::Color<> const color, int const x, int const y) noexcept
+	{
+		if (x >= 0 && x < static_cast<int>(SCREEN_W) && y >= 0
+		    && y < static_cast<int>(SCREEN_H))
+			blend_pixel(work_fb()[y * SCREEN_W + x], color);
+	}
+
+	void put_pixel(CL::Color<> const color, smath::Vec2 const pos) noexcept
+	{
+		put_pixel(color, static_cast<int>(pos.x()), static_cast<int>(pos.y()));
+	}
+
 	/// @brief Draw a line.
 	/// @param color The color of the line.
 	/// @param start The starting point of the line.
@@ -67,8 +78,8 @@ struct Renderer {
 
 		int x0 { static_cast<int>(start.x()) };
 		int y0 { static_cast<int>(start.y()) };
-		int x1 { static_cast<int>(end.x()) };
-		int y1 { static_cast<int>(end.y()) };
+		int const x1 { static_cast<int>(end.x()) };
+		int const y1 { static_cast<int>(end.y()) };
 
 		int const dx { x1 > x0 ? x1 - x0 : x0 - x1 };
 		int const dy { y1 > y0 ? y0 - y1 : y1 - y0 };
@@ -81,7 +92,7 @@ struct Renderer {
 		for (;;) {
 			if (x0 >= 0 && x0 < static_cast<int>(SCREEN_W) && y0 >= 0
 			    && y0 < static_cast<int>(SCREEN_H))
-				fb[y0 * SCREEN_W + x0] = color;
+				blend_pixel(fb[y0 * SCREEN_W + x0], color);
 
 			if (x0 == x1 && y0 == y1)
 				break;
@@ -118,7 +129,7 @@ struct Renderer {
 			for (int x { x0 }; x < x1; ++x) {
 				if (x >= 0 && x < static_cast<int>(SCREEN_W) && y >= 0
 				    && y < static_cast<int>(SCREEN_H))
-					fb[y * SCREEN_W + x] = color;
+					blend_pixel(fb[y * SCREEN_W + x], color);
 			}
 		}
 	}
@@ -142,7 +153,7 @@ struct Renderer {
 				if (x == x0 || x == x1 - 1 || y == y0 || y == y1 - 1) {
 					if (x >= 0 && x < static_cast<int>(SCREEN_W) && y >= 0
 					    && y < static_cast<int>(SCREEN_H))
-						fb[y * SCREEN_W + x] = color;
+						blend_pixel(fb[y * SCREEN_W + x], color);
 				}
 			}
 		}
@@ -172,7 +183,7 @@ struct Renderer {
 
 				if (px >= 0 && px < static_cast<int>(SCREEN_W) && py >= 0
 				    && py < static_cast<int>(SCREEN_H))
-					fb[py * SCREEN_W + px] = color;
+					blend_pixel(fb[py * SCREEN_W + px], color);
 			}
 		}
 	}
@@ -229,15 +240,38 @@ struct Renderer {
 	constexpr auto height() const -> int const { return SCREEN_W; }
 
 private:
-	using Clock = std::chrono::steady_clock;
+	// Composite straight-alpha colors into the opaque display framebuffer.
+	static void blend_pixel(CL::Color<> &dst, CL::Color<> const src) noexcept
+	{
+		auto const rgba { src.as_rgba8() };
+		unsigned const alpha { rgba[3] };
+		if (alpha == 0xff) {
+			dst = src;
+			return;
+		}
+
+		if (alpha == 0)
+			return;
+
+		auto const bg { dst.as_rgba8() };
+		auto const blend {
+			[&](int channel) -> u8 {
+			    return static_cast<u8>(
+			        (rgba[channel] * alpha + bg[channel] * (255 - alpha) + 127)
+			        / 255);
+			},
+		};
+
+		dst = CL::Color<>(blend(0), blend(1), blend(2), u8 { 0xff });
+	}
 
 	auto work_fb() noexcept -> Framebuffer & { return m_fbs[m_current]; }
 
-	Clock::time_point m_last_swap { Clock::now() };
+	u64 m_last_swap { };
+	bool m_has_swapped { };
 	float m_dt { 0.f };
 
 	uint m_current { 0 };
 	CL::Array<Framebuffer, 2> m_fbs { };
 };
-
 }

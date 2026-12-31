@@ -1,13 +1,15 @@
-module;
-
 export module HexKit:Application;
 
 import CommonLib;
 
 import :AppData;
+import :AudioEngine;
 import :Backend;
 import :Config;
+import :Demo;
 import :Font;
+import :FilePicker;
+import :Project;
 import :InputManager;
 import :Renderer;
 import :Screen;
@@ -20,7 +22,6 @@ char const FONT_DATA[] {
 #embed "font.hex"
 };
 
-/// Main application state.
 struct Application {
 	Application(CL::Box<Backend> backend)
 	    : m_backend { CL::move(backend) }
@@ -37,8 +38,9 @@ struct Application {
 		    "Secondary accent color", CL::Color(0x7e9ab8ffu));
 		m_config.register_color(InterfaceConfig::play_indicator,
 		    "Play indicator color", CL::Color(0x10b600ffu));
+		m_config.register_bool("core/note_preview", "Note preview", true);
 		m_config.register_byte(
-		    "core/audio/master_volume", "Master volume", 100, 0, 100);
+		    "core/master_volume", "Master volume", 100, 0, 100);
 
 		auto &song { m_screens.add_screen<SongScreen>() };
 		auto &chain { m_screens.add_screen<ChainScreen>() };
@@ -47,7 +49,6 @@ struct Application {
 		auto &table { m_screens.add_screen<TableScreen>() };
 		auto &settings { m_screens.add_screen<SettingsScreen>() };
 		auto &project { m_screens.add_screen<ProjectScreen>() };
-		auto &scale { m_screens.add_screen<ScaleScreen>() };
 		auto &mods { m_screens.add_screen<InstrumentModsScreen>() };
 		auto &pool { m_screens.add_screen<InstrumentPoolScreen>() };
 		auto &mixer { m_screens.add_screen<MixerScreen>() };
@@ -62,7 +63,7 @@ struct Application {
 		m_screens.add_return_transition(phrase, Direction::Left, chain);
 		m_screens.add_return_transition(instrument, Direction::Left, phrase);
 		m_screens.add_transition(instrument, Direction::Right, table,
-		    &InstrumentScreen::selected_table_page);
+		    &InstrumentScreen::selected_instrument);
 		m_screens.add_return_transition(table, Direction::Left, instrument);
 
 		m_screens.add_transition(song, Direction::Up, project);
@@ -77,37 +78,20 @@ struct Application {
 		    &InstrumentScreen::selected_instrument);
 		m_screens.add_transition(
 		    table, Direction::Up, mods, &TableScreen::selected_instrument);
-		m_screens.add_transition(mods, Direction::Up, pool);
+		m_screens.add_transition(mods, Direction::Up, pool,
+		    &InstrumentModsScreen::selected_instrument);
 		m_screens.add_return_transition(mods, Direction::Down, instrument);
 		m_screens.add_return_transition(mods, Direction::Down, table);
 		m_screens.add_return_transition(pool, Direction::Down, mods);
 
 		Screen *tracker_pages[] { &song, &chain, &phrase, &instrument, &table };
+
 		for (auto *page : tracker_pages) {
 			m_screens.add_transition(*page, Direction::Down, mixer);
 			m_screens.add_return_transition(mixer, Direction::Up, *page);
 		}
 
-		// Give the initial project a few links to explore.
-		m_data.song[0][0] = ChainId { 0x00 };
-		m_data.song[0][1] = ChainId { 0x07 };
-		m_data.chains[0x00][0].phrase = PhraseId { 0x00 };
-		m_data.chains[0x07][0].phrase = PhraseId { 0x0b };
-		m_data.chains[0x07][1].phrase = PhraseId { 0x0c };
-		u8 const demo_phrases[] { 0x00, 0x0b, 0x0c };
-		for (auto id : demo_phrases) {
-			auto &step { m_data.phrases[id][0] };
-			step.note = 60;
-			step.velocity = 0x66;
-			step.instrument = InstrumentId { 0x02 };
-			step.effects[0] = Effect { 0x00, 0x04 };
-
-			auto &step2 { m_data.phrases[id][1] };
-			step2.note = 62;
-			step2.velocity = 0x70;
-			step2.instrument = InstrumentId { 0x01 };
-		}
-		m_data.instruments[0x02].table = TableId { 0x00 };
+		populate_demo(m_data.project);
 	}
 
 	Application(Application const &) = delete;
@@ -124,38 +108,55 @@ struct Application {
 			CL::panic("Failed to initialize the backend");
 
 		Font font(CL::StringView(FONT_DATA, sizeof(FONT_DATA)));
+		auto const started_ns = CL::time::monotonic_now().unwrap().nanoseconds;
+		m_data.project.randomize_name(started_ns
+		    ^ static_cast<u64>(CL::time::unix_seconds().unwrap_or(0)));
 
 		while (true) {
 			m_backend->poll_events();
 			if (m_backend->should_close())
 				break;
 
-			m_input.update(m_backend->input());
-			m_renderer.clear(
-			    m_config.get_color(InterfaceConfig::background).unwrap());
+			auto const now_ns {
+				CL::time::monotonic_now().unwrap().nanoseconds,
+			};
+			auto const elapsed_ns {
+				now_ns >= started_ns ? now_ns - started_ns : 0,
+			};
+			m_input.update(m_backend->input(), elapsed_ns / 1000000);
+			if (!m_confirm_overwrite && m_data.project_action != Action::New
+			    && !m_picker.active() && m_input.pressed(&InputState::play)) {
+				auto request { m_screens.playback_request(m_data) };
+				if (m_input.held(&InputState::mod))
+					request.mode = PlaybackMode::Song;
+				m_audio.toggle(m_data, request);
+			}
 
-			ScreenContext ctx { m_data, m_input, m_renderer, font, m_config };
-			m_screens.tick(ctx);
-			m_screens.draw_title(m_renderer, font, { 16, 16 },
-			    m_config.get_color(InterfaceConfig::foreground).unwrap());
-			m_screens.draw_minimap(m_renderer, font, { 312, 32 },
-			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
-			    m_config.get_color(InterfaceConfig::primary_accent).unwrap());
+			auto const elapsed {
+				static_cast<float>(elapsed_ns) / 1000000000.f,
+			};
+			ScreenContext ctx {
+				m_data,
+				m_input,
+				m_renderer,
+				font,
+				m_config,
+				m_input.held(&InputState::enter) ? 0.f : elapsed,
+			};
+			m_renderer.clear(ctx.palette.background);
+			m_data.status_hint = "";
+			if (m_confirm_overwrite || m_data.project_action == Action::New)
+				confirm_project_action(ctx, now_ns);
+			else if (m_picker.active())
+				tick_picker(ctx);
+			else
+				tick_tracker(ctx);
 
-			m_screens.draw_keyboard(m_renderer, m_data, { 314, 48 },
-			    m_config.get_color(InterfaceConfig::foreground).unwrap(),
-			    m_config.get_color(InterfaceConfig::muted_foreground).unwrap(),
-			    m_config.get_color(InterfaceConfig::background).unwrap(),
-			    m_config.get_color(InterfaceConfig::primary_accent).unwrap());
+			fill_audio();
+			m_renderer.draw_string(ctx.palette.muted, font,
+			    m_data.status_hint.view(), { 16, 252 });
 
-			m_renderer.draw_string(
-			    m_config.get_color(InterfaceConfig::foreground).unwrap(), font,
-			    CL::format(
-			        "T:{}", m_data.project_config.get_byte("tempo").unwrap())
-			        .view(),
-			    { 312, 56 });
-
-			auto const &fb { m_renderer.swap().data() };
+			auto const &fb { m_renderer.swap(elapsed_ns).data() };
 			m_backend->present(reinterpret_cast<u8 *>(fb));
 		}
 
@@ -163,6 +164,199 @@ struct Application {
 	}
 
 private:
+	using Action = AppData::ProjectAction;
+	void confirm_project_action(ScreenContext &ctx, u64 now_ns)
+	{
+		auto const &font { ctx.font };
+		if (m_data.project_action == Action::New) {
+			m_renderer.draw_string(ctx.palette.foreground, font,
+			    "Discard current project?", { 16, 40 });
+			m_data.status_hint = "Enter: new project  Alt: cancel";
+			if (m_input.pressed(&InputState::alt)) {
+				m_data.project_action = Action::None;
+				m_data.project_message = "New project cancelled";
+			} else if (m_input.pressed(&InputState::enter)) {
+				new_project(now_ns);
+				m_data.project_action = Action::None;
+				m_data.project_message = "New project created";
+			}
+		} else if (m_confirm_overwrite) {
+			m_renderer.draw_string(ctx.palette.foreground, font,
+			    "Overwrite existing project?", { 16, 40 });
+			auto const name { m_data.project.name_without_empty_cells() };
+			auto const filename { CL::format("{}.prj", name.view()) };
+			m_renderer.draw_string(
+			    ctx.palette.accent, font, filename.view(), { 16, 56 });
+			m_data.status_hint = "Enter: overwrite  Alt: cancel";
+
+			if (m_input.pressed(&InputState::alt)) {
+				m_confirm_overwrite = false;
+				m_data.project_message = "Save cancelled";
+			} else if (m_input.pressed(&InputState::enter)) {
+				save_project(true);
+			}
+		}
+	}
+
+	void tick_picker(ScreenContext &ctx)
+	{
+		if (m_input.repeated(&InputState::up)
+		    || m_input.repeated(&InputState::down)
+		    || m_input.pressed(&InputState::left)
+		    || m_input.pressed(&InputState::right))
+			m_audio.stop_preview();
+		m_picker.tick(ctx);
+		auto const preview { m_picker.take_preview_request() };
+		if (!preview.is_empty() && !m_audio.preview(preview.view()))
+			m_data.status_hint = "Could not load WAV";
+
+		if (m_picker.active())
+			return;
+
+		m_audio.stop_preview();
+		auto const action { m_data.project_action };
+		m_data.project_action = Action::None;
+		if (action == Action::None) {
+			m_data.file_picker_completed = true;
+			m_data.file_picker_accepted = m_picker.accepted();
+			if (m_picker.accepted())
+				m_data.file_picker_path = CL::Path(m_picker.selected_path());
+			return;
+		}
+
+		if (!m_picker.accepted())
+			return;
+
+		CL::Path path { m_picker.selected_path() };
+		if (action == Action::Save) {
+			m_save_directory = CL::move(path);
+			save_project(false);
+			return;
+		}
+
+		if (m_audio.playing())
+			m_audio.toggle(m_data, PlaybackRequest { });
+		if (action == Action::Render)
+			m_data.project_message
+			    = ProjectIO::is_valid_name(m_data.project.project_name.view())
+			        && AudioEngine::export_wav(m_data, path)
+			    ? "WAV rendered"
+			    : "Render failed (name, song or file)";
+		else if (action == Action::Load)
+			m_data.project_message
+			    = ProjectIO::load(m_data.project, m_data.instrument_types, path)
+			    ? "Project loaded"
+			    : "Load failed (file or sample invalid)";
+	}
+
+	void save_project(bool overwrite)
+	{
+		auto const result {
+			ProjectIO::save(m_data.project, m_save_directory, overwrite),
+		};
+		m_confirm_overwrite = result == ProjectIO::SaveResult::Exists;
+		if (!m_confirm_overwrite)
+			m_data.project_message = result == ProjectIO::SaveResult::Saved
+			    ? "Project saved"
+			    : "Save failed";
+	}
+
+	void tick_tracker(ScreenContext &ctx)
+	{
+		auto const &font { ctx.font };
+		m_screens.tick(ctx);
+		if (m_data.note_preview) {
+			m_audio.preview_note(*m_data.note_preview);
+			m_data.note_preview = { };
+		}
+
+		m_screens.draw_title(
+		    m_renderer, font, { 16, 16 }, ctx.palette.foreground);
+		m_screens.draw_minimap(m_renderer, font, { 312, 32 }, ctx.palette.muted,
+		    ctx.palette.accent);
+		m_screens.draw_keyboard(m_renderer, font, m_data, { 314, 48 },
+		    ctx.palette.foreground, ctx.palette.muted, ctx.palette.background,
+		    ctx.palette.accent, m_meter_left, m_meter_right);
+		m_renderer.draw_string(ctx.palette.foreground, font,
+		    CL::format("T:{}",
+		        m_data.project.project_config.get_byte("tempo").unwrap())
+		        .view(),
+		    { 312, 56 });
+		if (m_data.file_picker_requested) {
+			m_data.file_picker_requested = false;
+			m_picker.open(m_data.file_picker_title.view(),
+			    m_data.file_picker_extension.view(),
+			    m_data.file_picker_initial_directory.view(),
+			    m_data.project_action == Action::Save
+			        || m_data.project_action == Action::Render);
+		}
+	}
+
+	void fill_audio()
+	{
+		// Refill a bounded number of buffers per frame so low display frame
+		// rates do not starve an audio device running at 48 kHz.
+		float const decay { CL::Math::max(0.f, 1.f - m_renderer.dt() * 5.f) };
+		m_meter_left *= decay;
+		m_meter_right *= decay;
+
+		for (auto &channel : m_data.channel_peaks)
+			for (auto &peak : channel)
+				peak *= decay;
+		float const output_gain {
+			m_config.get_byte("core/master_volume").unwrap() / 100.f,
+		};
+
+		for (int i { 0 }; i < 4; ++i) {
+			auto const audio { m_backend->acquire_audio_buffer() };
+			if (audio.samples.empty() || audio.channels == 0)
+				break;
+
+			m_audio.render(m_data, audio, output_gain);
+			if (audio.channels == 2) {
+				for (usize frame { }; frame < audio.samples.size() / 2;
+				    ++frame) {
+					m_meter_left = CL::Math::max(
+					    m_meter_left, CL::Math::abs(audio.samples[frame * 2]));
+					m_meter_right = CL::Math::max(m_meter_right,
+					    CL::Math::abs(audio.samples[frame * 2 + 1]));
+				}
+			}
+
+			m_backend->submit_audio(audio.samples.size() / audio.channels);
+		}
+	}
+
+	void new_project(u64 seed)
+	{
+		CL::Box<ProjectData> fresh { m_data.instrument_types };
+		fresh->randomize_name(seed);
+
+		while (fresh->project_name.view() == m_data.project.project_name.view())
+			fresh->randomize_name(++seed);
+		for (usize i { }; i < fresh->instruments.size(); ++i)
+			fresh->instruments[i].sample.generation
+			    = m_data.project.instruments[i].sample.generation + 1;
+
+		// Replace the engine too, so no voices or effect tails survive.
+		CL::Box<AudioEngine> silent;
+		m_audio = CL::move(*silent);
+		m_data.project = CL::move(*fresh);
+		m_data.playing = false;
+		m_data.playheads = { };
+		m_data.selected_song_row = 0;
+		m_data.selected_song_track = 0;
+		m_data.selected_chain_row = 0;
+		m_data.selected_chain = { };
+		m_data.focused_instrument = InstrumentId { 0 };
+		m_meter_left = m_meter_right = 0.f;
+	}
+
+	float m_meter_left { }, m_meter_right { };
+	AudioEngine m_audio;
+	FilePicker m_picker;
+	bool m_confirm_overwrite { };
+	CL::Path m_save_directory;
 	ConfigStore m_config;
 	AppData m_data;
 	InputManager m_input;
