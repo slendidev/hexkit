@@ -29,10 +29,12 @@ struct ConfigStore {
 		    k, ConfigValue { .value = def, .default_value = def });
 		m_labels.insert_or_replace(k, label);
 	}
+
 	auto get_value(CL::String const &key) -> CL::Option<ConfigValue &>
 	{
 		return m_store.get(key);
 	}
+
 	void register_color(CL::String const k, CL::String const label,
 	    CL::Color<> const def = CL::Color<>::white())
 	{
@@ -68,8 +70,9 @@ struct ConfigStore {
 
 	CL::Option<u8> get_byte(CL::String const k) const
 	{
-		auto value
-		    = m_store.get(CL::String(CL::StringView(k.data(), k.size())));
+		auto value {
+			m_store.get(CL::String(CL::StringView(k.data(), k.size()))),
+		};
 		if (!value)
 			return { };
 		return *value->value.get<u8>();
@@ -85,10 +88,12 @@ struct ConfigStore {
 
 	CL::Option<CL::Pair<u32, u32>> get_min_max(CL::String const k) const
 	{
-		auto value
-		    = m_store.get(CL::String(CL::StringView(k.data(), k.size())));
+		auto value {
+			m_store.get(CL::String(CL::StringView(k.data(), k.size()))),
+		};
 		if (!value)
 			return { };
+
 		return CL::Pair<u32, u32> { value->min, value->max };
 	}
 
