@@ -32,6 +32,7 @@ struct ScreenPalette {
 struct CursorAnimation {
 	smath::Vec2 position { };
 	smath::Vec2 target { };
+	smath::Vec2 size { };
 	smath::Vec2 selection_min { }, selection_max { };
 	float moved_at { };
 	bool positioned { };
@@ -73,6 +74,7 @@ struct ScreenContext {
 		if (!cursor_animation.positioned) {
 			cursor_animation.position = pos;
 			cursor_animation.target = pos;
+			cursor_animation.size = size;
 			cursor_animation.moved_at = t;
 			cursor_animation.positioned = true;
 		} else if (cursor_animation.target.x() != pos.x()
@@ -82,6 +84,10 @@ struct ScreenContext {
 		}
 
 		auto const blend { cursor_animation_blend() };
+		cursor_animation.size.x()
+		    += (size.x() - cursor_animation.size.x()) * blend;
+		cursor_animation.size.y()
+		    += (size.y() - cursor_animation.size.y()) * blend;
 		cursor_animation.position.x()
 		    += (cursor_animation.target.x() - cursor_animation.position.x())
 		    * blend;
@@ -105,6 +111,11 @@ struct ScreenContext {
 		pos = {
 			nearest_pixel(cursor_animation.position.x()),
 			nearest_pixel(cursor_animation.position.y()),
+		};
+
+		size = {
+			nearest_pixel(cursor_animation.size.x()),
+			nearest_pixel(cursor_animation.size.y()),
 		};
 
 		auto const fade_time {
