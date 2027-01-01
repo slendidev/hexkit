@@ -1,8 +1,8 @@
 module;
 
 #define DR_WAV_NO_STDIO
-#include "../../third_party/TinySoundFont/tsf.h"
 #include "../../third_party/dr_libs/dr_wav.h"
+#include <tsf.h>
 
 export module HexKit:Sample;
 

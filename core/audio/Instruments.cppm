@@ -1,6 +1,6 @@
 module;
 
-#include "../../third_party/TinySoundFont/tsf.h"
+#include <tsf.h>
 
 export module HexKit:Instruments;
 

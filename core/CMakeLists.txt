@@ -1,4 +1,5 @@
 add_library(core STATIC ../third_party/dr_libs/dr_wav.c ../third_party/TinySoundFont/tsf.c)
+target_include_directories(core SYSTEM PRIVATE ../third_party/TinySoundFont)
 
 target_sources(core PUBLIC
     FILE_SET CXX_MODULES FILES

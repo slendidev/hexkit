@@ -19,6 +19,11 @@ import :TrackerScreens;
 
 export namespace HexKit {
 
+#if defined(__clang__)
+#	pragma clang diagnostic push
+#	pragma clang diagnostic ignored "-Wc23-extensions"
+#endif
+
 char const FONT_DATA[] {
 #embed "font.hex"
 };
@@ -49,6 +54,10 @@ char const value[] {
 char const cancel[] {
 #embed "audio/sfx/close-subtle.pcm"
 };
+#if defined(__clang__)
+#	pragma clang diagnostic pop
+#endif
+
 template<usize N> auto sample(char const (&data)[N]) -> CL::Span<char const>
 {
 	return CL::Span<char const>(data, N);

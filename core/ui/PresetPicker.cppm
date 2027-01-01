@@ -1,6 +1,6 @@
 module;
 
-#include "../../third_party/TinySoundFont/tsf.h"
+#include <tsf.h>
 
 export module HexKit:PresetPicker;
 
@@ -628,6 +628,7 @@ private:
 						    ? CL::String(names[i])
 						    : CL::format("Program {:02X}", i) };
 					m_entries.push(Entry { .name = CL::move(label),
+					    .path = { },
 					    .soundfont = true,
 					    .program = static_cast<u8>(i) });
 				}

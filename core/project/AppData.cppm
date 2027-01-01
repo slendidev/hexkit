@@ -56,8 +56,8 @@ enum class PlaybackMode { Song, Chain, Phrase };
 struct PlaybackRequest {
 	PlaybackMode mode { PlaybackMode::Song };
 	u8 song_row { }, track { }, chain_row { };
-	ChainId chain;
-	PhraseId phrase;
+	ChainId chain { };
+	PhraseId phrase { };
 };
 
 struct TrackPlayhead {

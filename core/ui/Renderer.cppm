@@ -265,8 +265,8 @@ struct Renderer {
 		};
 	}
 
-	constexpr auto width() const -> int const { return SCREEN_W; }
-	constexpr auto height() const -> int const { return SCREEN_W; }
+	constexpr auto width() const -> int { return SCREEN_W; }
+	constexpr auto height() const -> int { return SCREEN_W; }
 
 private:
 	// Composite straight-alpha colors into the opaque display framebuffer.
