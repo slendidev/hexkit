@@ -341,17 +341,23 @@ export struct MixerScreen final : Screen {
 	void tick(ScreenContext &ctx) override
 	{
 		auto &project { ctx.data.project };
-		cursor.update(ctx.input, 9, ProjectData::tracks);
+		cursor.update(ctx.input, 10, ProjectData::tracks);
 		auto &selected { project.mixer[cursor.column] };
 		int const row { cursor.row };
-		if (row < 6 || row == 8) {
+		if (row < 6 || row >= 8) {
 			auto &value {
-				row == 8 ? project.master_volume : selected.*controls[row],
+				row == 8 ? project.master_volume
+				         : row == 9 ? project.master_dj_filter
+				                   : selected.*controls[row],
 			};
 			editor.update(
 			    ctx.input, cursor.column, CL::Option<u8> { value },
 			    [&](u8 v) { value = v; },
-			    [&] { value = row == 8 ? 255 : Channel { }.*controls[row]; });
+			    [&] {
+				    value = row == 8 ? 255
+				         : row == 9 ? 128
+				                    : Channel { }.*controls[row];
+			    });
 			ctx.data.status_hint = hint(row, value);
 		} else {
 			auto &flag { row == 6 ? selected.mute : selected.solo };
@@ -397,6 +403,8 @@ export struct MixerScreen final : Screen {
 
 		draw_text(ctx, "MASTER", { 16, 232 }, ctx.palette.foreground);
 		GridCell { ctx, { 72, 232 }, row == 8 }.byte(project.master_volume);
+		draw_text(ctx, "DJF", { 120, 232 }, ctx.palette.foreground);
+		GridCell { ctx, { 152, 232 }, row == 9 }.byte(project.master_dj_filter);
 	}
 
 	static auto hint(int row, u8 value) -> CL::String
@@ -411,7 +419,7 @@ export struct MixerScreen final : Screen {
 			    value < 128 ? "left" : "right");
 		}
 
-		if (row == 5) {
+		if (row == 5 || row == 9) {
 			if (value == 128)
 				return CL::String("DJ filter: Off");
 

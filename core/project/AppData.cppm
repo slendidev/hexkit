@@ -215,7 +215,7 @@ struct ProjectData {
 	}
 
 	CL::Array<MixerChannel, tracks> mixer { };
-	u8 master_volume { 255 };
+	u8 master_volume { 255 }, master_dj_filter { 128 };
 
 	using Chain = CL::Array<ChainStep, pattern_rows>;
 	using Phrase = CL::Array<PhraseStep, pattern_rows>;

@@ -10,12 +10,13 @@ export namespace HexKit {
 namespace ProjectIO {
 
 inline constexpr char magic[] { 'H', 'K', 'P', 'R' };
-inline constexpr u8 current_version { 1 };
+inline constexpr u8 current_version { 2 };
 
 struct Writer {
 	CL::ArrayList<char> &bytes;
 	bool reading { false };
 	bool ok { true };
+	u8 version { current_version };
 
 	void byte(u8 &v) { bytes.push(static_cast<char>(v)); }
 
@@ -39,6 +40,7 @@ struct Writer {
 struct Reader {
 	CL::Span<char const> bytes;
 	usize position { };
+	u8 version { current_version };
 	bool reading { true };
 	bool ok { true };
 
@@ -298,6 +300,8 @@ auto transfer(IO &io, ProjectData &data, CL::PathView directory,
 
 	for (auto &channel : data.mixer.iter())
 		io.byte(channel.dj_filter);
+	if (!io.reading || io.version >= 2)
+		io.byte(data.master_dj_filter);
 
 	return io.ok;
 }
@@ -388,13 +392,16 @@ inline auto load(ProjectData &data, InstrumentRegistry const &registry,
 		if (bytes[i] != magic[i])
 			return false;
 
-	if (static_cast<u8>(bytes[sizeof(magic)]) != current_version)
+	u8 const version { static_cast<u8>(bytes[sizeof(magic)]) };
+	if (version < 1 || version > current_version)
 		return false;
 
 	CL::Box<ProjectData> candidate { registry };
 	Reader reader {
 		CL::Span<char const>(
 		    bytes.data() + header_size, bytes.size() - header_size),
+		0,
+		version,
 	};
 	if (!transfer(reader, *candidate, directory, &registry)
 	    || reader.position != reader.bytes.size())

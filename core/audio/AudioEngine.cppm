@@ -246,6 +246,8 @@ public:
 		}
 
 		bool solo { false };
+		m_master_dj_filter.configure(
+		    data.project.master_dj_filter, buffer.sample_rate);
 
 		for (int track { }; track < ProjectData::tracks; ++track) {
 			auto const &channel { data.project.mixer[track] };
@@ -412,6 +414,13 @@ public:
 					    += double(m_preview.sample_rate) / buffer.sample_rate;
 				}
 			}
+
+			MixBus master;
+			master.dry[AudioProcessing::AudioChannel::Left] = left;
+			master.dry[AudioProcessing::AudioChannel::Right] = right;
+			m_master_dj_filter.process(master);
+			left = master.dry[AudioProcessing::AudioChannel::Left];
+			right = master.dry[AudioProcessing::AudioChannel::Right];
 
 			left *= data.project.master_volume / 255.f;
 			right *= data.project.master_volume / 255.f;
@@ -1094,6 +1103,7 @@ private:
 	CL::Array<u64, 128> m_instrument_events { };
 	CL::Array<u64, ProjectData::tracks> m_track_events { };
 	CL::Array<DJFilter, ProjectData::tracks> m_dj_filters { };
+	DJFilter m_master_dj_filter;
 	CL::Array<Voice, ProjectData::tracks> m_voices { };
 	CL::Array<TableState, ProjectData::tracks> m_tables { };
 };
