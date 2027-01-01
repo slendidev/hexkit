@@ -23,6 +23,26 @@ struct InstrumentId {
 	u8 value { empty_value };
 };
 
+struct PlayableInstrumentId {
+	static auto from_byte(u8 value) -> CL::Option<PlayableInstrumentId>
+	{
+		if (value == empty_value)
+			return { };
+
+		return CL::Option<PlayableInstrumentId> { PlayableInstrumentId {
+			value } };
+	}
+
+	auto value() const -> u8 { return m_value; }
+
+private:
+	explicit PlayableInstrumentId(u8 value)
+	    : m_value { value }
+	{
+	}
+	u8 m_value;
+};
+
 inline constexpr u8 effect_volume { 0x00 };
 inline constexpr u8 effect_hop { 0x01 };
 inline constexpr u8 effect_tho { 0x02 };

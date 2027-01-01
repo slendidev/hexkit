@@ -9,16 +9,30 @@ target_sources(core PUBLIC
         ui/Font.cppm
         ui/Renderer.cppm
         audio/Sample.cppm
+        audio/AudioProcessing.cppm
+        audio/PlaybackVoice.cppm
         audio/AudioEngine.cppm
         ui/FilePicker.cppm
         ui/TextKeyboard.cppm
         ui/PresetPicker.cppm
+        audio/InstrumentTypes.cppm
+        audio/InstrumentFormatting.cppm
+        audio/WaveSynth.cppm
+        audio/MatrixFM.cppm
+        audio/Sampler.cppm
+        audio/SF2Synth.cppm
+        audio/InstrumentVoices.cppm
+        audio/WaveSynthVoice.cppm
+        audio/MatrixFMVoice.cppm
+        audio/SamplerVoice.cppm
+        audio/SF2SynthVoice.cppm
         audio/Instruments.cppm
         audio/DX7.cppm
         project/AppData.cppm
         project/Project.cppm
         InputManager.cppm
         screens/Screen.cppm
+        screens/ScreenNavigation.cppm
         screens/ScreenManager.cppm
         ui/Grid.cppm
         screens/InstrumentScreens.cppm

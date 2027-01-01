@@ -2,7 +2,7 @@ module;
 
 #define DR_WAV_NO_STDIO
 #include "../../third_party/dr_libs/dr_wav.h"
-#include <tsf.h>
+#include <hexkit_tsf.h>
 
 export module HexKit:Sample;
 
@@ -91,14 +91,23 @@ inline void close_soundfont(tsf *font)
 struct Soundfont {
 	explicit Soundfont(tsf *value)
 	    : font { value }
+	    , max_note_layers { value ? hexkit_tsf_max_note_layers(value) : 0 }
 	{
 	}
+
 	~Soundfont()
 	{
 		if (font)
 			close_soundfont(font);
 	}
-	tsf *font { nullptr };
+
+	Soundfont(Soundfont const &) = delete;
+	Soundfont(Soundfont &&) = delete;
+	auto operator=(Soundfont const &) -> Soundfont & = delete;
+	auto operator=(Soundfont &&) -> Soundfont & = delete;
+
+	tsf *const font;
+	int const max_note_layers;
 };
 
 struct SampleData {
@@ -218,12 +227,11 @@ auto load_soundfont(CL::PathView path, SampleData &out) -> bool
 	if (!font)
 		return false;
 
-	auto soundfont { CL::Arc<Soundfont>::make(static_cast<tsf *>(nullptr)) };
+	auto soundfont { CL::Arc<Soundfont>::make(font) };
 	if (soundfont.is_err()) {
 		close_soundfont(font);
 		return false;
 	}
-	soundfont->get()->font = font;
 
 	SampleData sample;
 	sample.soundfont = CL::move(*soundfont);

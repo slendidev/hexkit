@@ -66,78 +66,11 @@ template<usize N> auto sample(char const (&data)[N]) -> CL::Span<char const>
 
 struct Application {
 	Application(CL::Box<Backend> backend)
-	    : m_backend { CL::move(backend) }
+	    : m_audio { m_data.instrument_types }
+	    , m_backend { CL::move(backend) }
 	{
-		m_config.register_color(InterfaceConfig::background, "Background color",
-		    CL::Color(0x000000ffu));
-		m_config.register_color(InterfaceConfig::foreground, "Foreground color",
-		    CL::Color(0xffffffffu));
-		m_config.register_color(InterfaceConfig::muted_foreground,
-		    "Muted foreground color", CL::Color(0xaaaaaaffu));
-		m_config.register_color(InterfaceConfig::primary_accent,
-		    "Primary accent color", CL::Color(0xff6666ffu));
-		m_config.register_color(InterfaceConfig::secondary_accent,
-		    "Secondary accent color", CL::Color(0x7e9ab8ffu));
-		m_config.register_color(InterfaceConfig::play_indicator,
-		    "Play indicator color", CL::Color(0x10b600ffu));
-		m_config.register_bool(
-		    InterfaceConfig::cursor_animations, "Cursor animations", true);
-		m_config.register_bool(
-		    InterfaceConfig::page_animations, "Page animations", true);
-		m_config.register_bool("core/note_preview", "Note preview", true);
-		m_config.register_byte(InterfaceConfig::interaction_volume,
-		    "Interaction sounds", 75, 0, 100);
-		m_config.register_byte(
-		    "core/master_volume", "Master volume", 100, 0, 100);
-
-		auto &song { m_screens.add_screen<SongScreen>() };
-		auto &chain { m_screens.add_screen<ChainScreen>() };
-		auto &phrase { m_screens.add_screen<PhraseScreen>() };
-		auto &instrument { m_screens.add_screen<InstrumentScreen>() };
-		auto &table { m_screens.add_screen<TableScreen>() };
-		auto &settings { m_screens.add_screen<SettingsScreen>() };
-		auto &project { m_screens.add_screen<ProjectScreen>() };
-		auto &mods { m_screens.add_screen<InstrumentModsScreen>() };
-		auto &pool { m_screens.add_screen<InstrumentPoolScreen>() };
-		auto &mixer { m_screens.add_screen<MixerScreen>() };
-
-		m_screens.add_transition(
-		    song, Direction::Right, chain, &SongScreen::selected_chain);
-		m_screens.add_transition(
-		    chain, Direction::Right, phrase, &ChainScreen::selected_phrase);
-		m_screens.add_transition(phrase, Direction::Right, instrument,
-		    &PhraseScreen::selected_instrument);
-		m_screens.add_return_transition(chain, Direction::Left, song);
-		m_screens.add_return_transition(phrase, Direction::Left, chain);
-		m_screens.add_return_transition(instrument, Direction::Left, phrase);
-		m_screens.add_transition(instrument, Direction::Right, table,
-		    &InstrumentScreen::selected_instrument);
-		m_screens.add_return_transition(table, Direction::Left, instrument);
-
-		m_screens.add_transition(song, Direction::Up, project);
-		m_screens.add_transition(chain, Direction::Up, project);
-		m_screens.add_transition(phrase, Direction::Up, project);
-		m_screens.add_return_transition(project, Direction::Down, song);
-		m_screens.add_return_transition(project, Direction::Down, chain);
-		m_screens.add_return_transition(project, Direction::Down, phrase);
-		m_screens.add_transition(project, Direction::Up, settings);
-		m_screens.add_return_transition(settings, Direction::Down, project);
-		m_screens.add_transition(instrument, Direction::Up, mods,
-		    &InstrumentScreen::selected_instrument);
-		m_screens.add_transition(
-		    table, Direction::Up, mods, &TableScreen::selected_instrument);
-		m_screens.add_transition(mods, Direction::Up, pool,
-		    &InstrumentModsScreen::selected_instrument);
-		m_screens.add_return_transition(mods, Direction::Down, instrument);
-		m_screens.add_return_transition(mods, Direction::Down, table);
-		m_screens.add_return_transition(pool, Direction::Down, mods);
-
-		Screen *tracker_pages[] { &song, &chain, &phrase, &instrument, &table };
-
-		for (auto *page : tracker_pages) {
-			m_screens.add_transition(*page, Direction::Down, mixer);
-			m_screens.add_return_transition(mixer, Direction::Up, *page);
-		}
+		register_config();
+		register_screens();
 
 		if (!ProjectIO::load(m_data.project, m_data.instrument_types,
 		        CL::Span<char const>(DEMO_DATA, sizeof(DEMO_DATA)), { }))
@@ -236,8 +169,7 @@ struct Application {
 			} else
 				tick_tracker(ctx);
 
-			if (!m_input.held(&InputState::enter)
-			    && !m_input.pressed(&InputState::alt)
+			if (!value_adjustment_held() && !m_input.pressed(&InputState::alt)
 			    && (m_input.navigation_moved()
 			        || (cursor_was_positioned
 			            && cursor_animation.drawn_this_frame
@@ -266,7 +198,91 @@ struct Application {
 	}
 
 private:
+	void register_config()
+	{
+		m_config.register_color(InterfaceConfig::background, "Background color",
+		    CL::Color(0x000000ffu));
+		m_config.register_color(InterfaceConfig::foreground, "Foreground color",
+		    CL::Color(0xffffffffu));
+		m_config.register_color(InterfaceConfig::muted_foreground,
+		    "Muted foreground color", CL::Color(0xaaaaaaffu));
+		m_config.register_color(InterfaceConfig::primary_accent,
+		    "Primary accent color", CL::Color(0xff6666ffu));
+		m_config.register_color(InterfaceConfig::secondary_accent,
+		    "Secondary accent color", CL::Color(0x7e9ab8ffu));
+		m_config.register_color(InterfaceConfig::play_indicator,
+		    "Play indicator color", CL::Color(0x10b600ffu));
+		m_config.register_bool(
+		    InterfaceConfig::cursor_animations, "Cursor animations", true);
+		m_config.register_bool(
+		    InterfaceConfig::page_animations, "Page animations", true);
+		m_config.register_bool("core/note_preview", "Note preview", true);
+		m_config.register_byte(InterfaceConfig::interaction_volume,
+		    "Interaction sounds", 75, 0, 100);
+		m_config.register_byte(
+		    "core/master_volume", "Master volume", 100, 0, 100);
+	}
+
+	void register_screens()
+	{
+		auto &song { m_screens.add_screen<SongScreen>() };
+		auto &chain { m_screens.add_screen<ChainScreen>() };
+		auto &phrase { m_screens.add_screen<PhraseScreen>() };
+		auto &instrument { m_screens.add_screen<InstrumentScreen>() };
+		auto &table { m_screens.add_screen<TableScreen>() };
+		auto &settings { m_screens.add_screen<SettingsScreen>() };
+		auto &project { m_screens.add_screen<ProjectScreen>() };
+		auto &mods { m_screens.add_screen<InstrumentModsScreen>() };
+		auto &pool { m_screens.add_screen<InstrumentPoolScreen>() };
+		auto &mixer { m_screens.add_screen<MixerScreen>() };
+
+		m_screens.add_transition(
+		    song, Direction::Right, chain, &SongScreen::selected_chain);
+		m_screens.add_transition(
+		    chain, Direction::Right, phrase, &ChainScreen::selected_phrase);
+		m_screens.add_transition(phrase, Direction::Right, instrument,
+		    &PhraseScreen::selected_instrument);
+		m_screens.add_return_transition(chain, Direction::Left, song);
+		m_screens.add_return_transition(phrase, Direction::Left, chain);
+		m_screens.add_return_transition(instrument, Direction::Left, phrase);
+		m_screens.add_transition(instrument, Direction::Right, table,
+		    &InstrumentScreen::selected_instrument);
+		m_screens.add_return_transition(table, Direction::Left, instrument);
+
+		m_screens.add_transition(song, Direction::Up, project);
+		m_screens.add_transition(chain, Direction::Up, project);
+		m_screens.add_transition(phrase, Direction::Up, project);
+		m_screens.add_return_transition(project, Direction::Down, song);
+		m_screens.add_return_transition(project, Direction::Down, chain);
+		m_screens.add_return_transition(project, Direction::Down, phrase);
+		m_screens.add_transition(project, Direction::Up, settings);
+		m_screens.add_return_transition(settings, Direction::Down, project);
+		m_screens.add_transition(instrument, Direction::Up, mods,
+		    &InstrumentScreen::selected_instrument);
+		m_screens.add_transition(
+		    table, Direction::Up, mods, &TableScreen::selected_instrument);
+		m_screens.add_transition(mods, Direction::Up, pool,
+		    &InstrumentModsScreen::selected_instrument);
+		m_screens.add_return_transition(mods, Direction::Down, instrument);
+		m_screens.add_return_transition(mods, Direction::Down, table);
+		m_screens.add_return_transition(pool, Direction::Down, mods);
+
+		Screen *tracker_pages[] { &song, &chain, &phrase, &instrument, &table };
+
+		for (auto *page : tracker_pages) {
+			m_screens.add_transition(*page, Direction::Down, mixer);
+			m_screens.add_return_transition(mixer, Direction::Up, *page);
+		}
+	}
+
 	using Action = AppData::ProjectAction;
+
+	auto value_adjustment_held() const -> bool
+	{
+		return m_input.held(&InputState::enter)
+		    || (m_input.held(&InputState::alt)
+		        && !m_input.held(&InputState::mod));
+	}
 
 	void queue_interaction_sound(bool text_keyboard = false)
 	{
@@ -280,8 +296,10 @@ private:
 		if (text_keyboard && m_input.pressed(&InputState::alt)) {
 			sample = InteractionSamples::sample(InteractionSamples::cancel);
 		} else if (m_input.pressed(&InputState::enter)) {
-			auto const sound { text_keyboard ? m_text_keyboard.press_sound()
-				                             : TextKeyboard::PressSound::Tap };
+			auto const sound {
+				text_keyboard ? m_text_keyboard.press_sound()
+				              : TextKeyboard::PressSound::Tap,
+			};
 
 			switch (sound) {
 			case TextKeyboard::PressSound::None:
@@ -297,14 +315,14 @@ private:
 				    = InteractionSamples::sample(InteractionSamples::backspace);
 				break;
 			}
-		} else if (m_input.pressed(&InputState::alt)) {
-			sample = InteractionSamples::sample(InteractionSamples::cancel);
-		} else if (m_input.held(&InputState::enter)
+		} else if (value_adjustment_held()
 		    && (m_input.repeated(&InputState::up)
 		        || m_input.repeated(&InputState::down)
 		        || m_input.repeated(&InputState::left)
 		        || m_input.repeated(&InputState::right))) {
 			sample = InteractionSamples::sample(InteractionSamples::value);
+		} else if (m_input.pressed(&InputState::alt)) {
+			sample = InteractionSamples::sample(InteractionSamples::cancel);
 		} else {
 			return;
 		}
@@ -515,6 +533,8 @@ private:
 
 	void fill_audio()
 	{
+		m_audio.prepare(m_data.instrument_types);
+
 		// Refill a bounded number of buffers per frame so low display frame
 		// rates do not starve an audio device running at 48 kHz.
 		float const decay { CL::Math::max(0.f, 1.f - m_renderer.dt() * 5.f) };
@@ -529,10 +549,16 @@ private:
 		};
 
 		for (int i { 0 }; i < 4; ++i) {
-			auto const audio { m_backend->acquire_audio_buffer() };
+			auto audio { m_backend->acquire_audio_buffer() };
 			if (audio.samples.empty() || audio.channels == 0)
 				break;
 
+			if (!m_audio.prepare_audio(m_data, audio)) {
+				for (auto &sample : audio.samples.iter())
+					sample = 0.f;
+				m_backend->submit_audio(audio.samples.size() / audio.channels);
+				continue;
+			}
 			m_audio.render(m_data, audio, output_gain);
 			if (audio.channels == 2) {
 				for (usize frame { }; frame < audio.samples.size() / 2;
@@ -565,7 +591,7 @@ private:
 			    = m_data.project.instruments[i].sample.generation + 1;
 
 		// Replace the engine too, so no voices or effect tails survive.
-		CL::Box<AudioEngine> silent;
+		CL::Box<AudioEngine> silent { m_data.instrument_types };
 		m_audio = CL::move(*silent);
 		m_data.project = CL::move(*fresh);
 		m_data.playing = false;
@@ -581,6 +607,7 @@ private:
 	float m_meter_left { }, m_meter_right { };
 	CL::Span<char const> m_sfx;
 	float m_sfx_position { };
+	AppData m_data;
 	AudioEngine m_audio;
 	FilePicker m_picker;
 	TextKeyboard m_text_keyboard;
@@ -588,7 +615,6 @@ private:
 	bool m_confirm_overwrite { };
 	CL::Path m_save_directory;
 	ConfigStore m_config;
-	AppData m_data;
 	InputManager m_input;
 	ScreenManager m_screens;
 	CL::Box<Backend> m_backend;
