@@ -165,18 +165,22 @@ struct SDLBackend final : Backend {
 				switch (event.key.key) {
 				case SDLK_W:
 				case SDLK_UP:
+				case SDLK_K:
 					m_input_state.up = event.key.down;
 					break;
 				case SDLK_S:
 				case SDLK_DOWN:
+				case SDLK_J:
 					m_input_state.down = event.key.down;
 					break;
 				case SDLK_A:
 				case SDLK_LEFT:
+				case SDLK_H:
 					m_input_state.left = event.key.down;
 					break;
 				case SDLK_D:
 				case SDLK_RIGHT:
+				case SDLK_L:
 					m_input_state.right = event.key.down;
 					break;
 				case SDLK_SPACE:
