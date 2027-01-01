@@ -38,21 +38,11 @@ struct TextKeyboard {
 	auto value() const -> CL::StringView { return { m_value, m_length }; }
 	enum class PressSound { None, Tap, Type, Backspace };
 
-	auto press_sound() const -> PressSound
-	{
-		if (m_row == 4 && m_column == 8)
-			return m_position > 0 ? PressSound::Backspace : PressSound::None;
-		if (m_row == 4 && (m_column == 0 || m_column >= 6))
-			return PressSound::Tap;
-
-		auto const c { key(m_row, m_column) };
-		if (c && m_position < 12 && (!m_filename || valid_filename_char(c)))
-			return PressSound::Type;
-		return PressSound::None;
-	}
+	auto press_sound() const -> PressSound { return m_press_sound; }
 
 	void tick(ScreenContext &ctx)
 	{
+		m_press_sound = PressSound::None;
 		auto const &input { ctx.input };
 		if (input.pressed(&InputState::alt)) {
 			m_active = false;
@@ -71,12 +61,17 @@ struct TextKeyboard {
 		if (input.pressed(&InputState::enter)) {
 			if (m_row == 4 && m_column == 0) {
 				m_shift = !m_shift;
+				m_press_sound = PressSound::Tap;
 			} else if (m_row == 4 && m_column == 6) {
-				if (m_position > 0)
+				if (m_position > 0) {
 					--m_position;
+					m_press_sound = PressSound::Tap;
+				}
 			} else if (m_row == 4 && m_column == 7) {
-				if (m_position < m_length && m_position < 12)
+				if (m_position < m_length && m_position < 12) {
 					++m_position;
+					m_press_sound = PressSound::Tap;
+				}
 			} else if (m_row == 4 && m_column == 8) {
 				if (m_position > 0) {
 					--m_position;
@@ -90,8 +85,10 @@ struct TextKeyboard {
 					for (auto i { m_position }; i + 1 < m_length; ++i)
 						m_value[i] = m_value[i + 1];
 					--m_length;
+					m_press_sound = PressSound::Backspace;
 				}
 			} else if (m_row == 4 && m_column == 9) {
+				m_press_sound = PressSound::Tap;
 				m_accepted = true;
 				m_active = false;
 				return;
@@ -99,6 +96,7 @@ struct TextKeyboard {
 				auto const c { key(m_row, m_column) };
 				if (c && m_position < 12
 				    && (!m_filename || valid_filename_char(c))) {
+					m_press_sound = PressSound::Type;
 					m_typed_position = m_position;
 					m_typed_at = ctx.t;
 					m_typed_active = true;
@@ -235,6 +233,7 @@ private:
 		}
 	}
 
+	PressSound m_press_sound { PressSound::None };
 	CL::String m_title, m_old;
 	char m_value[12] { };
 	usize m_length { }, m_position { };

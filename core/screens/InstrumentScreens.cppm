@@ -1407,6 +1407,7 @@ export struct InstrumentPoolScreen final : Screen {
 
 	void tick(ScreenContext &ctx) override
 	{
+		auto const previous_selection { m_selected };
 		if (!ctx.input.held(&InputState::mod)
 		    && !ctx.input.held(&InputState::enter)) {
 			if (ctx.input.repeated(&InputState::up) && m_selected > 0)
@@ -1414,6 +1415,9 @@ export struct InstrumentPoolScreen final : Screen {
 			if (ctx.input.repeated(&InputState::down) && m_selected < 254)
 				++m_selected;
 		}
+
+		if (m_selected != previous_selection)
+			ctx.input.mark_navigation_moved();
 
 		constexpr int visible { 17 };
 		if (m_selected < m_scroll)

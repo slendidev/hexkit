@@ -203,7 +203,9 @@ auto transfer(IO &io, ProjectData &data, CL::PathView directory,
 		io.byte(count);
 		// Early MatrixFM projects had no per-operator envelopes. New fields
 		// retain their defaults when loading that exact earlier layout.
-		bool const early_matrix { io.reading && (count == 94 || count == 124 || count == MatrixFMVoice::quality_index)
+		bool const early_matrix { io.reading
+			&& (count == 94 || count == 124
+			    || count == MatrixFMVoice::quality_index)
 			&& (*registry)[type].name.view() == "MatrixFM" };
 		if (count != instrument.parameters.size() && !early_matrix)
 			return false;

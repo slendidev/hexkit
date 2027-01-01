@@ -24,6 +24,8 @@ struct Cursor {
 		    || input.held(&InputState::alt))
 			return;
 
+		auto const previous_row { row };
+		auto const previous_column { column };
 		if (input.repeated(&InputState::up) && row > 0)
 			--row;
 		if (input.repeated(&InputState::down) && row + 1 < rows)
@@ -32,6 +34,9 @@ struct Cursor {
 			--column;
 		if (input.repeated(&InputState::right) && column + 1 < columns)
 			++column;
+
+		if (row != previous_row || column != previous_column)
+			input.mark_navigation_moved();
 	}
 };
 

@@ -40,6 +40,9 @@ char const backspace[] {
 char const navigate[] {
 #embed "audio/sfx/select-subtle.pcm"
 };
+char const page[] {
+#embed "audio/sfx/page-swoosh.pcm"
+};
 char const value[] {
 #embed "audio/sfx/select-normal.pcm"
 };
@@ -167,7 +170,8 @@ struct Application {
 				now_ns >= started_ns ? now_ns - started_ns : 0,
 			};
 			m_input.update(m_backend->input(), elapsed_ns / 1000000);
-			queue_interaction_sound();
+			if (!m_text_keyboard.active())
+				queue_interaction_sound();
 			if (!m_confirm_overwrite && m_data.project_action != Action::New
 			    && !m_picker.active() && !m_preset_picker.active()
 			    && !m_text_keyboard.active()
@@ -191,6 +195,8 @@ struct Application {
 				cursor_animation,
 				clipboard,
 			};
+			auto const previous_cursor_target { cursor_animation.target };
+			auto const cursor_was_positioned { cursor_animation.positioned };
 			m_renderer.clear(ctx.palette.background);
 			cursor_animation.drawn_this_frame = false;
 			m_data.status_hint = "";
@@ -200,6 +206,7 @@ struct Application {
 				tick_picker(ctx);
 			else if (m_text_keyboard.active()) {
 				m_text_keyboard.tick(ctx);
+				queue_interaction_sound(true);
 				if (!m_text_keyboard.active()) {
 					m_data.text_keyboard_completed = true;
 					m_data.text_keyboard_accepted = m_text_keyboard.accepted();
@@ -220,6 +227,20 @@ struct Application {
 			} else
 				tick_tracker(ctx);
 
+			if (!m_input.held(&InputState::enter)
+			    && !m_input.pressed(&InputState::alt)
+			    && (m_input.navigation_moved()
+			        || (cursor_was_positioned
+			            && cursor_animation.drawn_this_frame
+			            && (cursor_animation.target.x()
+			                    != previous_cursor_target.x()
+			                || cursor_animation.target.y()
+			                    != previous_cursor_target.y()))))
+				queue_navigation_sound();
+
+			if (m_input.page_changed())
+				queue_page_sound();
+
 			if (m_config.changed)
 				m_config.save(m_data.user_data_directory);
 
@@ -238,7 +259,7 @@ struct Application {
 private:
 	using Action = AppData::ProjectAction;
 
-	void queue_interaction_sound()
+	void queue_interaction_sound(bool text_keyboard = false)
 	{
 		if (m_audio.playing() || m_input.held(&InputState::play)
 		    || m_picker.preview_held() || m_preset_picker.preview_held()) {
@@ -247,11 +268,11 @@ private:
 		}
 
 		CL::Span<char const> sample;
-		if (m_input.pressed(&InputState::enter)) {
-			auto const sound {
-				m_text_keyboard.active() ? m_text_keyboard.press_sound()
-				                         : TextKeyboard::PressSound::Tap,
-			};
+		if (text_keyboard && m_input.pressed(&InputState::alt)) {
+			sample = InteractionSamples::sample(InteractionSamples::cancel);
+		} else if (m_input.pressed(&InputState::enter)) {
+			auto const sound { text_keyboard ? m_text_keyboard.press_sound()
+				                             : TextKeyboard::PressSound::Tap };
 
 			switch (sound) {
 			case TextKeyboard::PressSound::None:
@@ -269,18 +290,43 @@ private:
 			}
 		} else if (m_input.pressed(&InputState::alt)) {
 			sample = InteractionSamples::sample(InteractionSamples::cancel);
-		} else if (m_input.repeated(&InputState::up)
-		    || m_input.repeated(&InputState::down)
-		    || m_input.repeated(&InputState::left)
-		    || m_input.repeated(&InputState::right)) {
-			sample = m_input.held(&InputState::enter)
-			    ? InteractionSamples::sample(InteractionSamples::value)
-			    : InteractionSamples::sample(InteractionSamples::navigate);
+		} else if (m_input.held(&InputState::enter)
+		    && (m_input.repeated(&InputState::up)
+		        || m_input.repeated(&InputState::down)
+		        || m_input.repeated(&InputState::left)
+		        || m_input.repeated(&InputState::right))) {
+			sample = InteractionSamples::sample(InteractionSamples::value);
 		} else {
 			return;
 		}
 
 		m_sfx = sample;
+		m_sfx_position = 0.f;
+	}
+
+	void queue_navigation_sound()
+	{
+		if (m_audio.playing() || m_input.held(&InputState::play)
+		    || m_picker.preview_held() || m_preset_picker.preview_held())
+			return;
+
+		if (!m_input.repeated(&InputState::up)
+		    && !m_input.repeated(&InputState::down)
+		    && !m_input.repeated(&InputState::left)
+		    && !m_input.repeated(&InputState::right))
+			return;
+
+		m_sfx = InteractionSamples::sample(InteractionSamples::navigate);
+		m_sfx_position = 0.f;
+	}
+
+	void queue_page_sound()
+	{
+		if (m_audio.playing() || m_input.held(&InputState::play)
+		    || m_picker.preview_held() || m_preset_picker.preview_held())
+			return;
+
+		m_sfx = InteractionSamples::sample(InteractionSamples::page);
 		m_sfx_position = 0.f;
 	}
 

@@ -277,7 +277,8 @@ struct MatrixFMVoice final : InstrumentVoice {
 	static constexpr int dx_mode_index { dx_envelope_base
 		+ operator_count * 8 };
 	static constexpr int dx_frequency_base { dx_mode_index + 1 };
-	static constexpr int quality_index { dx_frequency_base + operator_count * 3 };
+	static constexpr int quality_index { dx_frequency_base
+		+ operator_count * 3 };
 	static constexpr int parameter_count { quality_index + 1 };
 
 	enum class EnvelopeStage : u8 {
@@ -299,7 +300,8 @@ struct MatrixFMVoice final : InstrumentVoice {
 	{
 		m_dx_mode = p.get(dx_mode_index) != 0;
 		m_modern = !m_dx_mode && p.get(quality_index) != 0;
-		for (auto &sample : m_decimation) sample = 0;
+		for (auto &sample : m_decimation)
+			sample = 0;
 		m_decimation_pos = 0;
 		for (int op { }; op < operator_count; ++op) {
 			if (p.get(reset_base + op))
@@ -435,7 +437,9 @@ struct MatrixFMVoice final : InstrumentVoice {
 					frequency *= CL::Math::pow(2.0, detune);
 				} else {
 					double const raw { parameter(p, base + 1, true) };
-					double const coarse { m_modern && raw < 1 ? .5 : CL::Math::max(1.0, raw) };
+					double const coarse {
+						m_modern && raw < 1 ? .5 : CL::Math::max(1.0, raw)
+					};
 					double const fine { (parameter(p, base + 2, true) - 128)
 						/ 1200.0 };
 					frequency = (parameter(p, base + 7, true) >= .5f
@@ -443,7 +447,8 @@ struct MatrixFMVoice final : InstrumentVoice {
 					                    : m_frequency * coarse)
 					    * CL::Math::pow(2.0, fine);
 				}
-				m_target_step[op] = CL::Math::min(frequency / rate, m_modern ? 1.8 : .5);
+				m_target_step[op]
+				    = CL::Math::min(frequency / rate, m_modern ? 1.8 : .5);
 				if (m_first_frame)
 					m_step[op] = m_target_step[op];
 
@@ -503,7 +508,8 @@ struct MatrixFMVoice final : InstrumentVoice {
 						    += (m_position[source] < order ? current[source]
 						                                   : m_previous[source])
 						    * (m_modern ? (depth / 255.0) * (depth / 255.0)
-						        * (source == op ? .5 : 2.0) : depth / 64.0);
+						                * (source == op ? .5 : 2.0)
+						                : depth / 64.0);
 				}
 				double phase { m_phase[op] + parameter(p, base + 5) / 256.0
 					+ modulation };
@@ -526,14 +532,16 @@ struct MatrixFMVoice final : InstrumentVoice {
 					value = phase < parameter(p, base + 6) / 255.0 ? 1.f : -1.f;
 					break;
 				default:
-					m_noise = (m_noise >> 1) ^ ((0u - (m_noise & 1u)) & 0xb400u);
+					m_noise
+					    = (m_noise >> 1) ^ ((0u - (m_noise & 1u)) & 0xb400u);
 					value = (m_noise & 1u) ? 1.f : -1.f;
 					break;
 				}
 				if (sub == 0)
 					advance_envelope(op);
 				float const level { parameter(p, base + 3) / 255.f };
-				// Keep the HQ modulation response independent of audible output.
+				// Keep the HQ modulation response independent of audible
+				// output.
 				float const signal { value * m_envelope[op] };
 				current[op] = signal * (m_modern ? level * level : level);
 				float const carrier { parameter(p, base + 4) / 255.f };
@@ -548,21 +556,32 @@ struct MatrixFMVoice final : InstrumentVoice {
 			}
 			for (int i { }; i < operator_count; ++i)
 				m_previous[i] = current[i];
-			// HQ uses equal-power summing rather than averaging parallel carriers.
+			// HQ uses equal-power summing rather than averaging parallel
+			// carriers.
 			float const divisor { m_modern
-				? float(CL::Math::pow(CL::Math::max(1.f, carriers), .5f))
-				: CL::Math::max(1.f, carriers) };
+				    ? float(CL::Math::pow(CL::Math::max(1.f, carriers), .5f))
+				    : CL::Math::max(1.f, carriers) };
 			float const sub_sample { mixed / divisor };
 			if (m_modern) {
 				m_decimation[m_decimation_pos] = sub_sample;
 				m_decimation_pos = (m_decimation_pos + 1) % 31;
-			} else sample_sum = sub_sample;
+			} else
+				sample_sum = sub_sample;
 		}
 		if (m_modern) {
 			// Windowed-sinc low-pass before decimation to the output rate.
-			constexpr float taps[31] { -0.000770133f, 0.000383365f, 0.002198099f, 0.004440258f, 0.005553126f, 0.003046943f, -0.004762811f, -0.016513275f, -0.026602916f, -0.026360666f, -0.007662552f, 0.032477216f, 0.088754594f, 0.147911824f, 0.192986642f, 0.209840571f, 0.192986642f, 0.147911824f, 0.088754594f, 0.032477216f, -0.007662552f, -0.026360666f, -0.026602916f, -0.016513275f, -0.004762811f, 0.003046943f, 0.005553126f, 0.004440258f, 0.002198099f, 0.000383365f, -0.000770133f };
+			constexpr float taps[31] { -0.000770133f, 0.000383365f,
+				0.002198099f, 0.004440258f, 0.005553126f, 0.003046943f,
+				-0.004762811f, -0.016513275f, -0.026602916f, -0.026360666f,
+				-0.007662552f, 0.032477216f, 0.088754594f, 0.147911824f,
+				0.192986642f, 0.209840571f, 0.192986642f, 0.147911824f,
+				0.088754594f, 0.032477216f, -0.007662552f, -0.026360666f,
+				-0.026602916f, -0.016513275f, -0.004762811f, 0.003046943f,
+				0.005553126f, 0.004440258f, 0.002198099f, 0.000383365f,
+				-0.000770133f };
 			for (int i { }; i < 31; ++i)
-				sample_sum += taps[i] * m_decimation[(m_decimation_pos + i) % 31];
+				sample_sum
+				    += taps[i] * m_decimation[(m_decimation_pos + i) % 31];
 		}
 		float const sample { sample_sum * (parameter(p, 1) / 255.f) };
 		float const pan { parameter(p, 2) / 255.f };
@@ -1245,7 +1264,8 @@ inline ParameterDefinition const matrixfm[] {
 	{ "6DC", "Operator 6 DX frequency coarse", 1, 0, 31 },
 	{ "6DF", "Operator 6 DX frequency fine", 0, 0, 99 },
 	{ "6DD", "Operator 6 DX frequency detune", 7, 0, 14 },
-	{ "HQ", "Modern FM (4x, curved depth, ratio 0=0.5, fixed 1+16x Hz)", 1, 0, 1 },
+	{ "HQ", "Modern FM (4x, curved depth, ratio 0=0.5, fixed 1+16x Hz)", 1, 0,
+	    1 },
 };
 
 inline ParameterDefinition const sf2[] {

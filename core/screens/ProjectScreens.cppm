@@ -42,6 +42,8 @@ struct ConfigPage : Screen {
 			selected = static_cast<int>(items.size()) - 1;
 
 		auto const &input { ctx.input };
+		auto const previous_selected { selected };
+		auto const previous_component { component };
 		if (!input.held(&InputState::mod) && !input.held(&InputState::enter)) {
 			if (input.repeated(&InputState::up) && selected > 0)
 				--selected;
@@ -60,6 +62,7 @@ struct ConfigPage : Screen {
 			};
 
 			if (row.section && input.pressed(&InputState::right)) {
+				input.mark_navigation_moved();
 				section_rows.insert_or_replace(path, selected);
 				path = row.key;
 				auto const saved { section_rows.get(path) };
@@ -68,6 +71,7 @@ struct ConfigPage : Screen {
 				items = rows(ctx);
 			} else if (input.pressed(&InputState::left)
 			    && (!color_row || component == 0) && path != root_path()) {
+				input.mark_navigation_moved();
 				section_rows.insert_or_replace(path, selected);
 				usize pos { path.size() };
 
@@ -86,6 +90,9 @@ struct ConfigPage : Screen {
 					--component;
 			}
 		}
+
+		if (selected != previous_selected || component != previous_component)
+			input.mark_navigation_moved();
 
 		if (items.is_empty())
 			return;

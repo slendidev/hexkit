@@ -103,8 +103,10 @@ public:
 			}
 		}
 
-		if (m_selected != previous_selection)
+		if (m_selected != previous_selection) {
+			input.mark_navigation_moved();
 			m_preview_held = false;
+		}
 		if (m_active && input.held(&InputState::play) && !m_preview_held
 		    && !m_entries.is_empty()) {
 			auto const &entry { m_entries[m_selected] };
@@ -120,7 +122,9 @@ public:
 			m_scroll = m_selected;
 		if (m_selected >= m_scroll + visible_rows)
 			m_scroll = m_selected - visible_rows + 1;
-		auto const fg { ctx.config.get_color(InterfaceConfig::foreground).unwrap() };
+		auto const fg {
+			ctx.config.get_color(InterfaceConfig::foreground).unwrap()
+		};
 		auto const muted {
 			ctx.config.get_color(InterfaceConfig::muted_foreground).unwrap(),
 		};
@@ -131,8 +135,8 @@ public:
 		ctx.renderer.draw_string(
 		    muted, ctx.font, m_directory.as_string(), { 16, 28 });
 
-		for (usize i { m_scroll }; i < m_entries.size() && i < m_scroll + visible_rows;
-		    ++i) {
+		for (usize i { m_scroll };
+		    i < m_entries.size() && i < m_scroll + visible_rows; ++i) {
 			auto const &entry { m_entries[i] };
 			auto const text {
 				entry.directory ? CL::format("{}/", entry.name) : entry.name,
@@ -143,7 +147,6 @@ public:
 			ctx.renderer.draw_string(i == m_selected ? accent : fg, ctx.font,
 			    view, { 16, 44.f + 12.f * float(i - m_scroll) });
 		}
-
 	}
 
 private:
@@ -184,7 +187,9 @@ private:
 				break;
 
 			auto item { CL::move(next->unwrap()) };
-			bool const is_directory { CL::fs::read_dir(item.path.view()).is_ok() };
+			bool const is_directory {
+				CL::fs::read_dir(item.path.view()).is_ok()
+			};
 			if ((!is_directory && m_choose_directory)
 			    || (!is_directory && !matches_extension(item.path.view())))
 				continue;
@@ -212,7 +217,8 @@ private:
 	}
 
 	bool m_choose_directory { };
-	bool m_active { }, m_accepted { }, m_preview_requested { }, m_preview_held { };
+	bool m_active { }, m_accepted { }, m_preview_requested { },
+	    m_preview_held { };
 	usize m_selected { }, m_scroll { };
 	CL::Path m_directory;
 	CL::Path m_selected_path, m_preview_path;

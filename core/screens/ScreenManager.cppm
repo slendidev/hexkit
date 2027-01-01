@@ -90,6 +90,7 @@ public:
 			return;
 
 		if (previous.entry != m_active.entry) {
+			ctx.input.mark_page_changed();
 			m_outgoing_page = m_last_page;
 			m_transition_started = ctx.t;
 			m_transition_x = (m_active.column > previous.column)

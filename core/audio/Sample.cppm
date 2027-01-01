@@ -89,7 +89,10 @@ inline void close_soundfont(tsf *font)
 }
 
 struct Soundfont {
-	explicit Soundfont(tsf *value) : font { value } { }
+	explicit Soundfont(tsf *value)
+	    : font { value }
+	{
+	}
 	~Soundfont()
 	{
 		if (font)
@@ -205,7 +208,7 @@ auto load_soundfont(CL::PathView path, SampleData &out) -> bool
 	usize offset { };
 	while (offset < *length) {
 		auto read { opened->read(
-		    CL::Span<char>(bytes.data() + offset, *length - offset)) };
+			CL::Span<char>(bytes.data() + offset, *length - offset)) };
 		if (read.is_err() || !*read)
 			return false;
 		offset += *read;

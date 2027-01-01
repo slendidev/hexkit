@@ -207,7 +207,8 @@ public:
 		m_preset_instrument = CL::move(instrument);
 		m_preset_id = id.value;
 		m_preset_pending = true;
-		m_preset_effects = CL::Option<CL::Box<EffectState>>(CL::Box<EffectState>());
+		m_preset_effects
+		    = CL::Option<CL::Box<EffectState>>(CL::Box<EffectState>());
 	}
 
 	void release_preset_preview()
@@ -406,16 +407,17 @@ public:
 
 			float left { buses.dry[0] };
 			float right { buses.dry[1] };
-			process_effects(m_effects, buses, buffer.sample_rate, tempo, left, right);
+			process_effects(
+			    m_effects, buses, buffer.sample_rate, tempo, left, right);
 			if (!m_offline && m_preset_effects) {
 				MixBus audition;
 				if (m_preset_voice.active)
-					render_voice(data, m_preset_voice, buffer.sample_rate, tempo,
-					    audition, &m_preset_instrument);
+					render_voice(data, m_preset_voice, buffer.sample_rate,
+					    tempo, audition, &m_preset_instrument);
 				left += audition.dry[0];
 				right += audition.dry[1];
-				process_effects(**m_preset_effects, audition, buffer.sample_rate,
-				    tempo, left, right);
+				process_effects(**m_preset_effects, audition,
+				    buffer.sample_rate, tempo, left, right);
 			}
 			if (m_preview_active) {
 				if (m_preview_releasing)
@@ -609,8 +611,7 @@ private:
 		voice.processor_releasing
 		    = voice.processor && voice.processor->release();
 		bool adsr { false };
-		for (auto const &mod :
-		    instrument.mods.iter())
+		for (auto const &mod : instrument.mods.iter())
 			adsr |= mod.type == static_cast<u8>(ModType::Adsr);
 
 		if (adsr || voice.processor_releasing) {
@@ -629,8 +630,9 @@ private:
 		if (id == empty_value || note < 0 || note > 127)
 			return;
 
-		auto const &instrument { override_instrument ? *override_instrument
-		                                            : data.project.instruments[id] };
+		auto const &instrument { override_instrument
+			    ? *override_instrument
+			    : data.project.instruments[id] };
 		if (instrument.type >= data.instrument_types.size()) {
 			voice.active = false;
 			return;
@@ -1307,8 +1309,9 @@ private:
 	void render_voice(AppData const &data, Voice &voice, u32 rate, double tempo,
 	    MixBus &buses, Instrument const *override_instrument = nullptr)
 	{
-		auto const &instrument { override_instrument ? *override_instrument
-		    : data.project.instruments[voice.instrument] };
+		auto const &instrument { override_instrument
+			    ? *override_instrument
+			    : data.project.instruments[voice.instrument] };
 		if (voice.type != instrument.type || !voice.processor) {
 			voice.active = false;
 			return;
@@ -1355,9 +1358,11 @@ private:
 			volume_envelope |= m.target == 0 && m.type >= 1 && m.type <= 3;
 		target *= CL::Math::clamp(
 		    (volume_envelope ? 0.f : 1.f) + mod(ModTarget::Volume), 0.f, 2.f);
-		// Native FM already has per-operator envelopes. Do not mask short transients.
+		// Native FM already has per-operator envelopes. Do not mask short
+		// transients.
 		float const gain_speed { hq_fm && !volume_envelope ? 6000.f : 500.f };
-		voice.gain += (target - voice.gain) * CL::Math::min(1.f, gain_speed / rate);
+		voice.gain
+		    += (target - voice.gain) * CL::Math::min(1.f, gain_speed / rate);
 
 		for (int ch { 0 }; ch < 2; ++ch) {
 			float x {
@@ -1389,17 +1394,19 @@ private:
 		double m_chorus_phase { };
 	};
 
-	static void process_effects(
-	    EffectState &state, MixBus const &buses, u32 rate, double tempo, float &left, float &right)
+	static void process_effects(EffectState &state, MixBus const &buses,
+	    u32 rate, double tempo, float &left, float &right)
 	{
 		unsigned echo {
 			CL::Math::clamp<unsigned>(
 			    unsigned(rate * 30.0 / tempo), 1, effect_capacity - 1),
 		};
 		unsigned echo_at {
-			(state.m_effect_position + effect_capacity - echo) % effect_capacity,
+			(state.m_effect_position + effect_capacity - echo)
+			    % effect_capacity,
 		};
-		float echoes[2] { state.m_delay[echo_at][0], state.m_delay[echo_at][1] };
+		float echoes[2] { state.m_delay[echo_at][0],
+			state.m_delay[echo_at][1] };
 		float returns[2] { };
 		constexpr double comb_times[] { .0297, .0371, .0411, .0437 };
 		constexpr double allpass_times[] { .005, .0017 };
@@ -1420,7 +1427,8 @@ private:
 			};
 			float const fraction { float(delay - unsigned(delay)) };
 			unsigned const at {
-				(state.m_effect_position + effect_capacity - whole) % effect_capacity,
+				(state.m_effect_position + effect_capacity - whole)
+				    % effect_capacity,
 			};
 			unsigned previous { (at + effect_capacity - 1) % effect_capacity };
 			float const chorus {
@@ -1441,7 +1449,8 @@ private:
 					    % reverb_capacity,
 				};
 				float const delayed { state.m_comb[i][read][ch] };
-				state.m_damping[i][ch] += .25f * (delayed - state.m_damping[i][ch]);
+				state.m_damping[i][ch]
+				    += .25f * (delayed - state.m_damping[i][ch]);
 				state.m_comb[i][state.m_reverb_position][ch]
 				    = buses.reverb[ch] + .75f * state.m_damping[i][ch];
 				reverb += delayed * .25f;
@@ -1458,7 +1467,8 @@ private:
 				};
 				float const delayed { state.m_allpass[i][read][ch] };
 				float const output { delayed - .5f * reverb };
-				state.m_allpass[i][state.m_reverb_position][ch] = reverb + .5f * output;
+				state.m_allpass[i][state.m_reverb_position][ch]
+				    = reverb + .5f * output;
 				reverb = output;
 			}
 
@@ -1470,8 +1480,10 @@ private:
 		state.m_chorus_phase += 6.283185307179586 * .3 / rate;
 		if (state.m_chorus_phase >= 6.283185307179586)
 			state.m_chorus_phase -= 6.283185307179586;
-		state.m_effect_position = (state.m_effect_position + 1) % effect_capacity;
-		state.m_reverb_position = (state.m_reverb_position + 1) % reverb_capacity;
+		state.m_effect_position
+		    = (state.m_effect_position + 1) % effect_capacity;
+		state.m_reverb_position
+		    = (state.m_reverb_position + 1) % reverb_capacity;
 	}
 
 	EffectState m_effects;
