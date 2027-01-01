@@ -20,7 +20,7 @@ struct SDLBackend final : Backend {
 #ifdef __ANDROID__
 		SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
 #endif
-		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
+		if (!SDL_Init(SDL_INIT_VIDEO)) {
 			SDL_Log("SDL_Init: %s", SDL_GetError());
 
 			return false;
@@ -60,34 +60,11 @@ struct SDLBackend final : Backend {
 
 		SDL_SetTextureBlendMode(m_main_tex, SDL_BLENDMODE_NONE);
 
-		SDL_AudioSpec spec { SDL_AUDIO_F32, 2, 48000 };
-		m_audio = SDL_OpenAudioDeviceStream(
-		    SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-		if (!m_audio) {
-			SDL_Log("Audio initialization: %s", SDL_GetError());
+		SDL_SetAtomicInt(&m_foreground, 1);
+		if (!SDL_AddEventWatch(lifecycle_event, this))
+			SDL_Log("Audio lifecycle watch: %s", SDL_GetError());
 
-			return false;
-		}
-
-		// OpenAudioDeviceStream starts paused. Prime the queue before starting
-		// the device so the first callback cannot underrun.
-		for (int i { 0 }; i < 4; ++i) {
-			if (!SDL_PutAudioStreamData(
-			        m_audio, m_audio_buffer, sizeof(m_audio_buffer))) {
-				SDL_Log("Audio priming: %s", SDL_GetError());
-				return false;
-			}
-		}
-
-		if (!SDL_ResumeAudioStreamDevice(m_audio)) {
-			SDL_Log("Audio resume: %s", SDL_GetError());
-			return false;
-		}
-
-		auto const device { SDL_GetAudioStreamDevice(m_audio) };
-		auto const *name { SDL_GetAudioDeviceName(device) };
-		SDL_Log("Audio playback: driver=%s, device=%s",
-		    SDL_GetCurrentAudioDriver(), name ? name : "unknown");
+		open_audio();
 
 		return true;
 	}
@@ -141,6 +118,7 @@ struct SDLBackend final : Backend {
 
 	void uninit() noexcept override
 	{
+		SDL_RemoveEventWatch(lifecycle_event, this);
 		SDL_DestroyAudioStream(m_audio);
 		SDL_DestroyRenderer(m_renderer);
 		SDL_DestroyWindow(m_window);
@@ -171,6 +149,13 @@ struct SDLBackend final : Backend {
 				m_input_state = { };
 			}
 #endif
+			if (event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED
+			    && !event.adevice.recording)
+				request_audio_recovery();
+			else if (event.type == SDL_EVENT_AUDIO_DEVICE_ADDED
+			    && !event.adevice.recording && !m_audio)
+				m_next_audio_retry = 0;
+
 			if (event.type == SDL_EVENT_QUIT)
 				m_should_close = true;
 			else if (event.type == SDL_EVENT_KEY_DOWN
@@ -342,19 +327,38 @@ struct SDLBackend final : Backend {
 	[[nodiscard]]
 	virtual AudioBufferView acquire_audio_buffer() noexcept override
 	{
-		if (!m_audio)
+		if (!SDL_GetAtomicInt(&m_foreground))
 			return { };
+
+		if (SDL_SetAtomicInt(&m_audio_resume_requested, 0))
+			request_audio_recovery();
+
+		if (!m_audio) {
+			if (SDL_GetTicks() >= m_next_audio_retry)
+				open_audio();
+			if (!m_audio)
+				return { };
+		}
 
 		int const queued { SDL_GetAudioStreamQueued(m_audio) };
 		if (queued < 0) {
 			SDL_Log("Audio queue: %s", SDL_GetError());
-
+			request_audio_recovery();
 			return { };
 		}
 
-		if (queued >= 4096 * 2 * int(sizeof(float)))
+		if (queued >= 4096 * 2 * int(sizeof(float))) {
+			auto const now { SDL_GetTicks() };
+			if (!m_audio_full_since)
+				m_audio_full_since = now;
+			else if (now - m_audio_full_since >= 2000) {
+				SDL_Log("Audio queue stalled; reopening playback device");
+				request_audio_recovery();
+			}
 			return { };
+		}
 
+		m_audio_full_since = 0;
 		return { CL::Span<float>(m_audio_buffer, 1024 * 2), 48000, 2 };
 	}
 
@@ -362,17 +366,85 @@ struct SDLBackend final : Backend {
 	{
 		if (m_audio && frames <= 1024
 		    && !SDL_PutAudioStreamData(
-		        m_audio, m_audio_buffer, int(frames * 2 * sizeof(float))))
+		        m_audio, m_audio_buffer, int(frames * 2 * sizeof(float)))) {
 			SDL_Log("Audio submission: %s", SDL_GetError());
+			request_audio_recovery();
+		}
 	}
 
 	virtual void discard_queued_audio() noexcept override
 	{
-		if (m_audio && !SDL_ClearAudioStream(m_audio))
+		if (m_audio && !SDL_ClearAudioStream(m_audio)) {
 			SDL_Log("Audio queue clear: %s", SDL_GetError());
+			request_audio_recovery();
+		}
 	}
 
 private:
+	static auto SDLCALL lifecycle_event(void *userdata, SDL_Event *event)
+	    -> bool
+	{
+		auto &backend { *static_cast<SDLBackend *>(userdata) };
+		if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND)
+			SDL_SetAtomicInt(&backend.m_foreground, 0);
+		else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+			SDL_SetAtomicInt(&backend.m_audio_resume_requested, 1);
+			SDL_SetAtomicInt(&backend.m_foreground, 1);
+		}
+		return true;
+	}
+
+	void request_audio_recovery() noexcept
+	{
+		if (m_audio) {
+			SDL_DestroyAudioStream(m_audio);
+			m_audio = nullptr;
+		}
+		m_audio_full_since = 0;
+		m_next_audio_retry = SDL_GetTicks() + 1000;
+	}
+
+	void open_audio() noexcept
+	{
+		m_next_audio_retry = SDL_GetTicks() + 2000;
+		if (!SDL_WasInit(SDL_INIT_AUDIO)
+		    && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+			SDL_Log("Audio subsystem initialization: %s", SDL_GetError());
+			return;
+		}
+
+		SDL_AudioSpec const spec { SDL_AUDIO_F32, 2, 48000 };
+		m_audio = SDL_OpenAudioDeviceStream(
+		    SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+		if (!m_audio) {
+			SDL_Log("Audio initialization: %s", SDL_GetError());
+			return;
+		}
+
+		float const silence[1024 * 2] { };
+		for (int i { }; i < 4; ++i) {
+			if (!SDL_PutAudioStreamData(m_audio, silence, sizeof(silence))) {
+				SDL_Log("Audio priming: %s", SDL_GetError());
+				SDL_DestroyAudioStream(m_audio);
+				m_audio = nullptr;
+				return;
+			}
+		}
+
+		if (!SDL_ResumeAudioStreamDevice(m_audio)) {
+			SDL_Log("Audio resume: %s", SDL_GetError());
+			SDL_DestroyAudioStream(m_audio);
+			m_audio = nullptr;
+			return;
+		}
+
+		m_audio_full_since = 0;
+		auto const device { SDL_GetAudioStreamDevice(m_audio) };
+		auto const *name { SDL_GetAudioDeviceName(device) };
+		SDL_Log("Audio playback: driver=%s, device=%s",
+		    SDL_GetCurrentAudioDriver(), name ? name : "unknown");
+	}
+
 #ifdef __ANDROID__
 	struct Control {
 		int col, row;
@@ -516,7 +588,9 @@ private:
 	bool m_should_close { };
 	InputState m_input_state { };
 
+	SDL_AtomicInt m_foreground { }, m_audio_resume_requested { };
 	SDL_AudioStream *m_audio { nullptr };
+	Uint64 m_audio_full_since { }, m_next_audio_retry { };
 	float m_audio_buffer[1024 * 2] { };
 
 	SDL_Window *m_window { nullptr };
