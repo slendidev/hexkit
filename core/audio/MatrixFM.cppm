@@ -39,8 +39,9 @@ namespace InstrumentParameters {
 	{ #source #dest, "Operator " #source " to " #dest, value },
 #define MATRIX_ROUTES(n, first) \
 	MATRIX_ROUTE(n, 1, first) \
-	MATRIX_ROUTE(n, 2, 0) MATRIX_ROUTE(n, 3, 0) MATRIX_ROUTE(n, 4, 0) \
-	    MATRIX_ROUTE(n, 5, 0) MATRIX_ROUTE(n, 6, 0)
+	MATRIX_ROUTE(n, 2, 0) \
+	MATRIX_ROUTE(n, 3, 0) \
+	MATRIX_ROUTE(n, 4, 0) MATRIX_ROUTE(n, 5, 0) MATRIX_ROUTE(n, 6, 0)
 #define MATRIX_RESET(n) { "R" #n, "Operator " #n " phase reset", 1, 0, 1 },
 
 inline ParameterDefinition const matrixfm[] {

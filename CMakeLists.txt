@@ -35,5 +35,7 @@ add_subdirectory(third_party/smath SYSTEM)
 add_subdirectory(third_party/CommonLib SYSTEM)
 set_target_properties(CommonLib PROPERTIES CXX_STANDARD ${CMAKE_CXX_STANDARD} CXX_EXTENSIONS ON)
 
+include(cmake/PrismSynth.cmake)
+
 add_subdirectory(core)
 add_subdirectory(platform/${PLATFORM})

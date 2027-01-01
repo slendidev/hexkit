@@ -346,17 +346,17 @@ export struct MixerScreen final : Screen {
 		int const row { cursor.row };
 		if (row < 6 || row >= 8) {
 			auto &value {
-				row == 8 ? project.master_volume
-				         : row == 9 ? project.master_dj_filter
-				                   : selected.*controls[row],
+				row == 8       ? project.master_volume
+				    : row == 9 ? project.master_dj_filter
+				               : selected.*controls[row],
 			};
 			editor.update(
 			    ctx.input, cursor.column, CL::Option<u8> { value },
 			    [&](u8 v) { value = v; },
 			    [&] {
 				    value = row == 8 ? 255
-				         : row == 9 ? 128
-				                    : Channel { }.*controls[row];
+				        : row == 9   ? 128
+				                     : Channel { }.*controls[row];
 			    });
 			ctx.data.status_hint = hint(row, value);
 		} else {

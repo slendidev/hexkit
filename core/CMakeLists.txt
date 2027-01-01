@@ -18,6 +18,8 @@ target_sources(core PUBLIC
         audio/InstrumentTypes.cppm
         audio/InstrumentFormatting.cppm
         audio/WaveSynth.cppm
+        audio/PrismSynth.cppm
+        audio/PrismSynthVoice.cppm
         audio/MatrixFM.cppm
         audio/Sampler.cppm
         audio/SF2Synth.cppm
@@ -41,5 +43,5 @@ target_sources(core PUBLIC
         Application.cppm
 )
 
-target_link_libraries(core PUBLIC CommonLib cista smath_modules)
+target_link_libraries(core PUBLIC CommonLib cista smath_modules PRIVATE prism_synth_dsp)
 set_target_properties(core PROPERTIES CXX_SCAN_FOR_MODULES ON)

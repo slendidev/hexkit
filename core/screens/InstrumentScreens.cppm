@@ -965,15 +965,14 @@ export struct TableScreen final : Screen {
 				    && effect.id < effect_parameter_limit) {
 					usize const parameter { usize(
 						effect.id - effect_parameter_base) };
-					if (ctx.data.instrument_types[instrument.type].name.view()
-					    == "MatrixFM")
+					if (parameter < instrument.parameters.size())
 						ctx.data.status_hint = CL::format("Set {}",
 						    instrument.parameters.definition(parameter).name);
 					else
-						ctx.data.status_hint = "MatrixFM parameter automation";
+						ctx.data.status_hint = "Parameter unavailable";
 				} else {
 					ctx.data.status_hint
-					    = "FX codes: 00 VOL, 01 HOP, 02 THO, 10-CE MatrixFM";
+					    = "FX codes: 00 VOL, 01 HOP, 02 THO, 10-CE parameters";
 				}
 			}
 
@@ -1096,12 +1095,18 @@ export struct InstrumentModsScreen final : Screen {
 	{
 		auto &instrument { ctx.data.project.instruments[m_id.value] };
 		auto &mods { instrument.mods };
-		bool const matrix_fm {
-			ctx.data.instrument_types[instrument.type].name.view() == "MatrixFM"
+		auto const type_name {
+			ctx.data.instrument_types[instrument.type].name.view()
 		};
-		u8 const target_limit { matrix_fm
-			    ? static_cast<u8>(instrument_parameter_modulation_limit - 1)
-			    : u8 { 10 } };
+		bool const parameter_mods {
+			type_name == "MatrixFM" || type_name == "PrismSynth",
+		};
+		u8 const target_limit {
+			parameter_mods
+			    ? static_cast<u8>(instrument_parameter_modulation_base
+			          + instrument.parameters.size() - 1)
+			    : u8 { 10 },
+		};
 		m_cursor.update(ctx.input, 4, 7);
 		struct Field {
 			CL::StringView label;
@@ -1344,7 +1349,7 @@ export struct InstrumentModsScreen final : Screen {
 			if (value >= instrument_parameter_modulation_base) {
 				usize const parameter { usize(
 					value - instrument_parameter_modulation_base) };
-				if (matrix_fm && parameter < instrument.parameters.size())
+				if (parameter_mods && parameter < instrument.parameters.size())
 					hint = CL::format("Destination: {}",
 					    instrument.parameters.definition(parameter).name);
 				else
