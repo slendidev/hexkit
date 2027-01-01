@@ -26,6 +26,12 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS
     "$<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang,GNU>:-w>;$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/w>")
 
+# Upstream TEST user_data.h uses printf without including stdio.h.
+# Force the declaration in voice.cc without modifying the submodule.
+set_property(SOURCE "${_plaits_root}/plaits/dsp/voice.cc" APPEND PROPERTY COMPILE_OPTIONS
+    "$<$<CXX_COMPILER_FRONTEND_VARIANT:MSVC>:/FIstdio.h>"
+    "$<$<NOT:$<CXX_COMPILER_FRONTEND_VARIANT:MSVC>>:-include;stdio.h>")
+
 target_include_directories(prism_synth_dsp SYSTEM PRIVATE "${_plaits_root}")
 target_compile_definitions(prism_synth_dsp PRIVATE TEST)
 set_target_properties(prism_synth_dsp PROPERTIES

@@ -52,7 +52,10 @@ struct PresetPicker {
 			CL::Path marker { m_directory };
 			bool const matrix { data.instrument_types[type].name.view()
 				== "MatrixFM" };
-			marker.push(CL::PathView(matrix ? ".factory-v5" : ".factory-v3"));
+			bool const prism { data.instrument_types[type].name.view()
+				== "PrismSynth" };
+			marker.push(CL::PathView(prism ? ".factory-v1"
+			    : matrix ? ".factory-v5" : ".factory-v3"));
 			CL::Path v4 { m_directory };
 			v4.push(CL::PathView(".factory-v4"));
 			auto const modern_seeded { CL::fs::exists(v4.view()) };
@@ -200,8 +203,47 @@ private:
 	// Sample-backed instruments require a user-selected source file.
 	static auto has_factory_presets(CL::StringView type) -> bool
 	{
-		return type == "MatrixFM" || type == "WaveSynth";
+		return type == "MatrixFM" || type == "WaveSynth" || type == "PrismSynth";
 	}
+
+	struct PrismPreset {
+		u8 engine, harmonics, timbre, morph, decay, colour, aux, level;
+		u8 release, delay, reverb;
+	};
+	static constexpr PrismPreset prism_presets[] {
+		{ 0, 100, 75, 180, 105, 190, 0, 145, 30, 0, 0 },
+		{ 1, 95, 115, 155, 145, 190, 0, 120, 40, 25, 15 },
+		{ 2, 45, 95, 85, 155, 190, 0, 110, 45, 15, 35 },
+		{ 3, 90, 135, 105, 175, 210, 0, 100, 55, 30, 50 },
+		{ 4, 60, 75, 110, 180, 150, 0, 110, 65, 0, 45 },
+		{ 5, 105, 90, 135, 220, 150, 0, 90, 100, 20, 65 },
+		{ 6, 100, 100, 125, 220, 165, 0, 100, 95, 0, 50 },
+		{ 7, 80, 100, 155, 90, 220, 0, 100, 20, 20, 0 },
+		{ 8, 20, 30, 30, 150, 125, 0, 145, 25, 0, 0 },
+		{ 9, 70, 110, 70, 125, 170, 0, 130, 30, 0, 0 },
+		{ 10, 65, 105, 45, 100, 185, 0, 115, 30, 25, 20 },
+		{ 11, 110, 90, 140, 210, 145, 0, 85, 95, 20, 65 },
+		{ 12, 75, 85, 100, 205, 170, 0, 110, 55, 0, 25 },
+		{ 13, 95, 100, 135, 150, 190, 0, 110, 40, 25, 20 },
+		{ 14, 80, 100, 110, 100, 180, 0, 85, 30, 20, 30 },
+		{ 15, 95, 110, 145, 145, 200, 0, 100, 35, 0, 15 },
+		{ 16, 100, 85, 100, 220, 145, 0, 80, 100, 0, 60 },
+		{ 17, 80, 100, 90, 200, 130, 0, 75, 85, 0, 60 },
+		{ 18, 100, 120, 100, 110, 190, 0, 90, 30, 15, 20 },
+		{ 19, 85, 105, 110, 150, 180, 0, 115, 45, 15, 30 },
+		{ 20, 90, 100, 150, 180, 200, 0, 100, 60, 0, 45 },
+		{ 21, 45, 95, 45, 125, 180, 0, 180, 25, 0, 0 },
+		{ 22, 110, 110, 95, 100, 190, 0, 130, 25, 0, 0 },
+		{ 23, 100, 155, 65, 45, 200, 0, 85, 12, 0, 0 },
+		{ 23, 110, 145, 125, 155, 210, 0, 80, 45, 0, 10 },
+		{ 21, 100, 155, 90, 110, 210, 0, 160, 25, 0, 0 },
+		{ 0, 45, 55, 130, 160, 160, 0, 135, 35, 0, 0 },
+		{ 14, 115, 65, 80, 150, 135, 0, 85, 50, 65, 35 },
+		{ 10, 15, 45, 20, 145, 130, 0, 140, 30, 0, 0 },
+		{ 20, 150, 155, 190, 65, 220, 0, 100, 20, 0, 10 },
+		{ 8, 110, 150, 90, 160, 185, 110, 110, 40, 20, 15 },
+		{ 12, 120, 65, 155, 220, 145, 0, 85, 100, 0, 65 },
+	};
 
 	static auto preset_names(CL::StringView type)
 	    -> CL::Span<CL::StringView const>
@@ -229,6 +271,45 @@ private:
 			"Reed Pipe", "Synth Brass", "Wood Pluck", "Wire Pluck",
 			"Harp Pluck", "Chip Arp", "Noise Snare", "Closed Hat", "Open Hat",
 			"Noise Clap", "Wind FX", "Laser FX", "Radio FX", "Ocean FX" };
+		static constexpr CL::StringView prism[] {
+			"Acid Circuit",
+			"Phase Lead",
+			"FM Keys",
+			"FM Glass",
+			"FM Velvet",
+			"Terrain Pad",
+			"Tape Strings",
+			"Chip Arp",
+			"Round Sub",
+			"Folded Bass",
+			"FM Pluck",
+			"Grain Cloud",
+			"Soft Organ",
+			"Table Lead",
+			"Chord Stab",
+			"Vowel Bot",
+			"Swarm Pad",
+			"Noise Wash",
+			"Dust Hits",
+			"Wire Pluck",
+			"Modal Bell",
+			"Deep Kick",
+			"Dry Snare",
+			"Closed Hat",
+			"Open Hat",
+			"Hard Kick",
+			"Rubber Bass",
+			"Dub Chord",
+			"FM Sub",
+			"Metal Rim",
+			"Hollow Lead",
+			"Air Choir",
+		};
+		static_assert(sizeof(prism) / sizeof(prism[0])
+		    == sizeof(prism_presets) / sizeof(prism_presets[0]));
+		if (type == "PrismSynth")
+			return CL::Span<CL::StringView const>(
+			    prism, sizeof(prism) / sizeof(prism[0]));
 		if (type == "MatrixFM")
 			return CL::Span<CL::StringView const>(
 			    matrix, sizeof(matrix) / sizeof(matrix[0]));
@@ -248,6 +329,24 @@ private:
 			.decay = decay,
 			.sustain = sustain,
 			.release = release };
+	}
+
+	static void configure_prism(Instrument &instrument, usize index)
+	{
+		auto const &v { prism_presets[index] };
+		auto &p { instrument.parameters };
+		using P = PrismSynthVoice;
+		p.set(P::Engine, v.engine);
+		p.set(P::Harmonics, v.harmonics);
+		p.set(P::Timbre, v.timbre);
+		p.set(P::Morph, v.morph);
+		p.set(P::Decay, v.decay);
+		p.set(P::Colour, v.colour);
+		p.set(P::Aux, v.aux);
+		p.set(P::Level, v.level);
+		p.set(P::Release, v.release);
+		p.set(P::Delay, v.delay);
+		p.set(P::Reverb, v.reverb);
 	}
 
 	static void configure_wave(Instrument &instrument, usize index)
@@ -549,7 +648,7 @@ private:
 		auto &instrument { project->instruments[0] };
 		instrument.type = type;
 		bool success { true };
-		usize const first { upgrade || !old_seeded ? 0u
+		usize const first { upgrade || !old_seeded || type_name == "PrismSynth" ? 0u
 			    : type_name == "MatrixFM"          ? 10u
 			                                       : 12u };
 		for (usize i { first }; i < names.size(); ++i) {
@@ -564,6 +663,8 @@ private:
 				configure_matrix(instrument, i);
 			else if (type_name == "WaveSynth")
 				configure_wave(instrument, i);
+			else if (type_name == "PrismSynth")
+				configure_prism(instrument, i);
 			if (upgrade) {
 				auto const path { ProjectIO::target_path(
 					*project, m_directory) };

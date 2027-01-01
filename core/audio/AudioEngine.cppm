@@ -152,6 +152,11 @@ public:
 
 	auto playing() const -> bool { return m_playing; }
 
+	auto note_preview_active() const -> bool
+	{
+		return bool(m_note_request) || m_note_voice.active();
+	}
+
 	void preview_note(AppData::NotePreview note)
 	{
 		m_audio_prepared = false;

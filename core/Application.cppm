@@ -285,6 +285,8 @@ private:
 
 	void queue_sound(CL::Span<char const> sample)
 	{
+		if (m_audio.note_preview_active())
+			return;
 		for (auto &voice : m_sfx.iter()) {
 			if (static_cast<usize>(voice.position) >= voice.sample.size() / 2) {
 				voice = { sample, 0.f };
@@ -527,6 +529,8 @@ private:
 		}
 		if (m_data.note_preview) {
 			m_audio.preview_note(*m_data.note_preview);
+			for (auto &voice : m_sfx.iter())
+				voice = { };
 			m_data.note_preview = { };
 		}
 
@@ -572,6 +576,12 @@ private:
 			m_config.get_byte("core/master_volume").unwrap() / 100.f,
 		};
 
+		float const interaction_gain {
+			output_gain
+			    * m_config.get_byte(InterfaceConfig::interaction_volume).unwrap()
+			    * 0.03f,
+		};
+
 		for (int i { 0 }; i < 4; ++i) {
 			auto audio { m_backend->acquire_audio_buffer() };
 			if (audio.samples.empty() || audio.channels == 0)
@@ -580,6 +590,10 @@ private:
 			if (!m_audio.prepare_audio(m_data, audio)) {
 				for (auto &sample : audio.samples.iter())
 					sample = 0.f;
+				// UI sounds do not depend on instrument preparation. Do not
+				// leave their playback positions stalled on a failed prepare.
+				if (!m_audio.note_preview_active())
+					mix_interaction_sound(audio, interaction_gain);
 				m_backend->submit_audio(audio.samples.size() / audio.channels);
 				continue;
 			}
@@ -593,11 +607,7 @@ private:
 					    CL::Math::abs(audio.samples[frame * 2 + 1]));
 				}
 			}
-			mix_interaction_sound(audio,
-			    output_gain
-			        * m_config.get_byte(InterfaceConfig::interaction_volume)
-			            .unwrap()
-			        * 0.03f);
+			mix_interaction_sound(audio, interaction_gain);
 
 			m_backend->submit_audio(audio.samples.size() / audio.channels);
 		}
