@@ -27,6 +27,31 @@ char const DEMO_DATA[] {
 #embed "Demo.prj"
 };
 
+namespace InteractionSamples {
+char const tap[] {
+#embed "audio/sfx/tap-normal.pcm"
+};
+char const type[] {
+#embed "audio/sfx/type-normal.pcm"
+};
+char const backspace[] {
+#embed "audio/sfx/type-strong.pcm"
+};
+char const navigate[] {
+#embed "audio/sfx/select-subtle.pcm"
+};
+char const value[] {
+#embed "audio/sfx/select-normal.pcm"
+};
+char const cancel[] {
+#embed "audio/sfx/close-subtle.pcm"
+};
+template<usize N> auto sample(char const (&data)[N]) -> CL::Span<char const>
+{
+	return CL::Span<char const>(data, N);
+}
+}
+
 struct Application {
 	Application(CL::Box<Backend> backend)
 	    : m_backend { CL::move(backend) }
@@ -48,6 +73,8 @@ struct Application {
 		m_config.register_bool(
 		    InterfaceConfig::page_animations, "Page animations", true);
 		m_config.register_bool("core/note_preview", "Note preview", true);
+		m_config.register_byte(InterfaceConfig::interaction_volume,
+		    "Interaction sounds", 75, 0, 100);
 		m_config.register_byte(
 		    "core/master_volume", "Master volume", 100, 0, 100);
 
@@ -140,6 +167,7 @@ struct Application {
 				now_ns >= started_ns ? now_ns - started_ns : 0,
 			};
 			m_input.update(m_backend->input(), elapsed_ns / 1000000);
+			queue_interaction_sound();
 			if (!m_confirm_overwrite && m_data.project_action != Action::New
 			    && !m_picker.active() && !m_preset_picker.active()
 			    && !m_text_keyboard.active()
@@ -209,6 +237,79 @@ struct Application {
 
 private:
 	using Action = AppData::ProjectAction;
+
+	void queue_interaction_sound()
+	{
+		if (m_audio.playing() || m_input.held(&InputState::play)
+		    || m_picker.preview_held() || m_preset_picker.preview_held()) {
+			m_sfx = { };
+			return;
+		}
+
+		CL::Span<char const> sample;
+		if (m_input.pressed(&InputState::enter)) {
+			auto const sound {
+				m_text_keyboard.active() ? m_text_keyboard.press_sound()
+				                         : TextKeyboard::PressSound::Tap,
+			};
+
+			switch (sound) {
+			case TextKeyboard::PressSound::None:
+				return;
+			case TextKeyboard::PressSound::Tap:
+				sample = InteractionSamples::sample(InteractionSamples::tap);
+				break;
+			case TextKeyboard::PressSound::Type:
+				sample = InteractionSamples::sample(InteractionSamples::type);
+				break;
+			case TextKeyboard::PressSound::Backspace:
+				sample
+				    = InteractionSamples::sample(InteractionSamples::backspace);
+				break;
+			}
+		} else if (m_input.pressed(&InputState::alt)) {
+			sample = InteractionSamples::sample(InteractionSamples::cancel);
+		} else if (m_input.repeated(&InputState::up)
+		    || m_input.repeated(&InputState::down)
+		    || m_input.repeated(&InputState::left)
+		    || m_input.repeated(&InputState::right)) {
+			sample = m_input.held(&InputState::enter)
+			    ? InteractionSamples::sample(InteractionSamples::value)
+			    : InteractionSamples::sample(InteractionSamples::navigate);
+		} else {
+			return;
+		}
+
+		m_sfx = sample;
+		m_sfx_position = 0.f;
+	}
+
+	void mix_interaction_sound(AudioBufferView buffer, float gain)
+	{
+		if (!buffer.sample_rate || !buffer.channels)
+			return;
+
+		auto const step { 48000.f / static_cast<float>(buffer.sample_rate) };
+		for (usize frame { }; frame < buffer.samples.size() / buffer.channels
+		    && static_cast<usize>(m_sfx_position) < m_sfx.size() / 2;
+		    ++frame) {
+			auto const offset { static_cast<usize>(m_sfx_position) * 2 };
+			auto const bits {
+				static_cast<u16>(static_cast<u8>(m_sfx[offset]))
+				    | static_cast<u16>(static_cast<u8>(m_sfx[offset + 1])) << 8,
+			};
+			auto const value { bits < 32768 ? int(bits) : int(bits) - 65536 };
+			auto const sample { static_cast<float>(value) / 32768.f * gain };
+			for (u32 channel { }; channel < buffer.channels; ++channel) {
+				auto &output {
+					buffer.samples[frame * buffer.channels + channel]
+				};
+				output = CL::Math::clamp(output + sample, -1.f, 1.f);
+			}
+			m_sfx_position += step;
+		}
+	}
+
 	void confirm_project_action(ScreenContext &ctx, u64 now_ns)
 	{
 		auto const &font { ctx.font };
@@ -387,6 +488,11 @@ private:
 					    CL::Math::abs(audio.samples[frame * 2 + 1]));
 				}
 			}
+			mix_interaction_sound(audio,
+			    output_gain
+			        * m_config.get_byte(InterfaceConfig::interaction_volume)
+			            .unwrap()
+			        * 0.03f);
 
 			m_backend->submit_audio(audio.samples.size() / audio.channels);
 		}
@@ -418,6 +524,8 @@ private:
 	}
 
 	float m_meter_left { }, m_meter_right { };
+	CL::Span<char const> m_sfx;
+	float m_sfx_position { };
 	AudioEngine m_audio;
 	FilePicker m_picker;
 	TextKeyboard m_text_keyboard;

@@ -36,6 +36,20 @@ struct TextKeyboard {
 	auto active() const -> bool { return m_active; }
 	auto accepted() const -> bool { return m_accepted; }
 	auto value() const -> CL::StringView { return { m_value, m_length }; }
+	enum class PressSound { None, Tap, Type, Backspace };
+
+	auto press_sound() const -> PressSound
+	{
+		if (m_row == 4 && m_column == 8)
+			return m_position > 0 ? PressSound::Backspace : PressSound::None;
+		if (m_row == 4 && (m_column == 0 || m_column >= 6))
+			return PressSound::Tap;
+
+		auto const c { key(m_row, m_column) };
+		if (c && m_position < 12 && (!m_filename || valid_filename_char(c)))
+			return PressSound::Type;
+		return PressSound::None;
+	}
 
 	void tick(ScreenContext &ctx)
 	{

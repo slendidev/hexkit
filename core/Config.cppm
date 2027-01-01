@@ -18,6 +18,9 @@ inline constexpr char cursor_animations[] {
 inline constexpr char page_animations[] {
 	"core/interface/50_page_animations",
 };
+inline constexpr char interaction_volume[] {
+	"core/interface/51_interaction_volume",
+};
 
 }
 
@@ -85,6 +88,8 @@ struct ConfigStore {
 					raw |= static_cast<u32>(static_cast<u8>(buffer[pos++]))
 					    << (i * 8);
 
+				if (key == "core/interface/interaction_volume")
+					key = InterfaceConfig::interaction_volume;
 				auto entry { m_store.get(key) };
 				if (!entry)
 					continue;
