@@ -1,9 +1,9 @@
 plugins { id 'com.android.application' version '8.10.1' }
 android {
-    namespace 'org.hexkit'
+    namespace 'dev.slendi.HexKit'
     compileSdk 35
     defaultConfig {
-        applicationId 'org.hexkit'
+        applicationId 'dev.slendi.HexKit'
         minSdk 30
         targetSdk 35
         versionCode = (System.getenv('HEXKIT_VERSION_CODE') ?: '1').toInteger()

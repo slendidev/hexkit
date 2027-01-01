@@ -31,7 +31,7 @@ def bundle(binary, destination, version):
     executable.chmod(0o755)
     info = {
         'CFBundleName': 'HexKit', 'CFBundleDisplayName': 'HexKit',
-        'CFBundleExecutable': 'hexkit', 'CFBundleIdentifier': 'org.hexkit.desktop',
+        'CFBundleExecutable': 'hexkit', 'CFBundleIdentifier': 'dev.slendi.HexKit',
         'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': version,
         'CFBundleVersion': version, 'CFBundleIconFile': 'hexkit.icns',
         'LSMinimumSystemVersion': '14.0', 'NSHighResolutionCapable': True,

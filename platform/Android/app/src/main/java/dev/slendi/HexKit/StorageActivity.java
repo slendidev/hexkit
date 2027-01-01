@@ -1,4 +1,4 @@
-package org.hexkit;
+package dev.slendi.HexKit;
 
 import android.app.Activity;
 import android.app.AlertDialog;

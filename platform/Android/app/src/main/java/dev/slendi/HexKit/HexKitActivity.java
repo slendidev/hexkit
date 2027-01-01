@@ -1,4 +1,4 @@
-package org.hexkit;
+package dev.slendi.HexKit;
 
 import org.libsdl.app.SDLActivity;
 

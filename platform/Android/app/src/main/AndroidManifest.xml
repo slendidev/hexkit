@@ -6,13 +6,13 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:hasCode="true">
         <activity
-            android:name="org.hexkit.HexKitActivity"
+            android:name="dev.slendi.HexKit.HexKitActivity"
             android:exported="false"
             android:screenOrientation="portrait"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|locale|layoutDirection|density|fontScale|navigation|touchscreen">
         </activity>
         <activity
-            android:name="org.hexkit.StorageActivity"
+            android:name="dev.slendi.HexKit.StorageActivity"
             android:exported="true"
             android:screenOrientation="portrait">
             <intent-filter>

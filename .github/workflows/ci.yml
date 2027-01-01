@@ -49,14 +49,24 @@ jobs:
         run: |
           nix develop .#desktop --command cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release
           nix develop .#desktop --command cmake --build build-ci --target hexkit
+      - name: Install DMG packaging tool
+        run: brew install create-dmg
       - name: Package application
         run: |
-          python3 scripts/package_macos.py build-ci/platform/SDL/hexkit "$RUNNER_TEMP/HexKit.app" '${{ needs.version.outputs.version }}'
-          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/HexKit.app" "HexKit-${{ needs.version.outputs.version }}-macOS-arm64.zip"
+          mkdir -p "$RUNNER_TEMP/dmg-staging"
+          python3 scripts/package_macos.py build-ci/platform/SDL/hexkit "$RUNNER_TEMP/dmg-staging/HexKit.app" '${{ needs.version.outputs.version }}'
+          cp LICENSE "$RUNNER_TEMP/dmg-staging/LICENSE"
+          create-dmg \
+            --volname "HexKit" \
+            --skip-jenkins \
+            --app-drop-link 450 150 \
+            --eula LICENSE \
+            "HexKit-${{ needs.version.outputs.version }}-macOS-arm64.dmg" \
+            "$RUNNER_TEMP/dmg-staging"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: HexKit-*.zip
+          path: HexKit-*.dmg
           if-no-files-found: error
 
   windows:
@@ -90,6 +100,7 @@ jobs:
       - name: Package application
         run: |
           python scripts/package_windows.py "$(cygpath -w "$PWD/build-ci/platform/SDL/hexkit.exe")" "$(cygpath -w /clang64/bin)" "$(cygpath -w "$RUNNER_TEMP/HexKit")"
+          cp LICENSE "$RUNNER_TEMP/HexKit/LICENSE"
           cd "$RUNNER_TEMP"
           zip -r "$GITHUB_WORKSPACE/HexKit-${{ needs.version.outputs.version }}-Windows-x86_64.zip" HexKit
       - uses: actions/upload-artifact@v4
@@ -134,7 +145,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/linuxdeploy"
           export APPIMAGE_EXTRACT_AND_RUN=1
           export OUTPUT="HexKit-${{ needs.version.outputs.version }}-Linux-x86_64.AppImage"
-          "$RUNNER_TEMP/linuxdeploy" --appdir AppDir --executable build-ci/platform/SDL/hexkit --desktop-file packaging/org.hexkit.HexKit.desktop --icon-file assets/hexkit.svg --output appimage
+          "$RUNNER_TEMP/linuxdeploy" --appdir AppDir --executable build-ci/platform/SDL/hexkit --desktop-file packaging/dev.slendi.HexKit.desktop --icon-file assets/hexkit.svg --output appimage
           test -f "$OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
