@@ -43,7 +43,7 @@ char const backspace[] {
 #embed "audio/sfx/type-strong.pcm"
 };
 char const navigate[] {
-#embed "audio/sfx/select-subtle.pcm"
+#embed "audio/sfx/select-normal.pcm"
 };
 char const page[] {
 #embed "audio/sfx/page-swoosh.pcm"
@@ -169,7 +169,8 @@ struct Application {
 			} else
 				tick_tracker(ctx);
 
-			if (!value_adjustment_held() && !m_input.pressed(&InputState::alt)
+			if (!m_input.page_changed() && !value_adjustment_held()
+			    && !m_input.pressed(&InputState::alt)
 			    && (m_input.navigation_moved()
 			        || (cursor_was_positioned
 			            && cursor_animation.drawn_this_frame
@@ -277,6 +278,24 @@ private:
 
 	using Action = AppData::ProjectAction;
 
+	struct InteractionVoice {
+		CL::Span<char const> sample;
+		float position { };
+	};
+
+	void queue_sound(CL::Span<char const> sample)
+	{
+		for (auto &voice : m_sfx.iter()) {
+			if (static_cast<usize>(voice.position) >= voice.sample.size() / 2) {
+				voice = { sample, 0.f };
+				return;
+			}
+		}
+
+		m_sfx[m_next_sfx] = { sample, 0.f };
+		m_next_sfx = (m_next_sfx + 1) % m_sfx.size();
+	}
+
 	auto value_adjustment_held() const -> bool
 	{
 		return m_input.held(&InputState::enter)
@@ -288,7 +307,8 @@ private:
 	{
 		if (m_audio.playing() || m_input.held(&InputState::play)
 		    || m_picker.preview_held() || m_preset_picker.preview_held()) {
-			m_sfx = { };
+			for (auto &voice : m_sfx.iter())
+				voice = { };
 			return;
 		}
 
@@ -327,8 +347,7 @@ private:
 			return;
 		}
 
-		m_sfx = sample;
-		m_sfx_position = 0.f;
+		queue_sound(sample);
 	}
 
 	void queue_navigation_sound()
@@ -343,8 +362,7 @@ private:
 		    && !m_input.repeated(&InputState::right))
 			return;
 
-		m_sfx = InteractionSamples::sample(InteractionSamples::navigate);
-		m_sfx_position = 0.f;
+		queue_sound(InteractionSamples::sample(InteractionSamples::navigate));
 	}
 
 	void queue_page_sound()
@@ -353,8 +371,7 @@ private:
 		    || m_picker.preview_held() || m_preset_picker.preview_held())
 			return;
 
-		m_sfx = InteractionSamples::sample(InteractionSamples::page);
-		m_sfx_position = 0.f;
+		queue_sound(InteractionSamples::sample(InteractionSamples::page));
 	}
 
 	void mix_interaction_sound(AudioBufferView buffer, float gain)
@@ -363,23 +380,30 @@ private:
 			return;
 
 		auto const step { 48000.f / static_cast<float>(buffer.sample_rate) };
-		for (usize frame { }; frame < buffer.samples.size() / buffer.channels
-		    && static_cast<usize>(m_sfx_position) < m_sfx.size() / 2;
-		    ++frame) {
-			auto const offset { static_cast<usize>(m_sfx_position) * 2 };
-			auto const bits {
-				static_cast<u16>(static_cast<u8>(m_sfx[offset]))
-				    | static_cast<u16>(static_cast<u8>(m_sfx[offset + 1])) << 8,
-			};
-			auto const value { bits < 32768 ? int(bits) : int(bits) - 65536 };
-			auto const sample { static_cast<float>(value) / 32768.f * gain };
-			for (u32 channel { }; channel < buffer.channels; ++channel) {
-				auto &output {
-					buffer.samples[frame * buffer.channels + channel]
+		for (auto &voice : m_sfx.iter()) {
+			for (usize frame { };
+			    frame < buffer.samples.size() / buffer.channels
+			    && static_cast<usize>(voice.position) < voice.sample.size() / 2;
+			    ++frame) {
+				auto const offset { static_cast<usize>(voice.position) * 2 };
+				auto const bits {
+					static_cast<u16>(static_cast<u8>(voice.sample[offset]))
+					    | static_cast<u16>(
+					          static_cast<u8>(voice.sample[offset + 1]))
+					        << 8,
 				};
-				output = CL::Math::clamp(output + sample, -1.f, 1.f);
+				auto const value { bits < 32768 ? int(bits)
+					                            : int(bits) - 65536 };
+				auto const sample { static_cast<float>(value) / 32768.f
+					* gain };
+				for (u32 channel { }; channel < buffer.channels; ++channel) {
+					auto &output {
+						buffer.samples[frame * buffer.channels + channel]
+					};
+					output = CL::Math::clamp(output + sample, -1.f, 1.f);
+				}
+				voice.position += step;
 			}
-			m_sfx_position += step;
 		}
 	}
 
@@ -605,8 +629,8 @@ private:
 	}
 
 	float m_meter_left { }, m_meter_right { };
-	CL::Span<char const> m_sfx;
-	float m_sfx_position { };
+	CL::Array<InteractionVoice, 16> m_sfx { };
+	usize m_next_sfx { };
 	AppData m_data;
 	AudioEngine m_audio;
 	FilePicker m_picker;
