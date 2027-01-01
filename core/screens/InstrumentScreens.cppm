@@ -270,6 +270,20 @@ export struct InstrumentScreen final : Screen {
 				max_row = CL::Math::max(max_row, cell.row + 5);
 		}
 
+		auto find_cell
+		    = [&](int row, int column) -> Layout::TrackerCell const * {
+			for (auto const &cell : layout.cells.iter())
+				if (cell.row == row && cell.column == column)
+					return &cell;
+			return nullptr;
+		};
+		auto scroll_to = [&](int row, int visible) {
+			if (row < m_parameter_scroll)
+				m_parameter_scroll = row;
+			if (row >= m_parameter_scroll + visible)
+				m_parameter_scroll = row - visible + 1;
+		};
+
 		if (layout.fixed_grid) {
 			m_parameter_scroll = 0;
 			auto select = [&](int row, int desired_x) {
@@ -289,15 +303,10 @@ export struct InstrumentScreen final : Screen {
 					m_column = best->column;
 				}
 			};
-			Layout::TrackerCell const *current { nullptr };
-			for (auto const &cell : layout.cells.iter())
-				if (cell.row == m_row - 5 && cell.column == m_column)
-					current = &cell;
+			auto const *current { find_cell(m_row - 5, m_column) };
 			if (!current && m_row >= 5) {
 				select(CL::Math::clamp(m_row - 5, 0, 15), 0);
-				for (auto const &cell : layout.cells.iter())
-					if (cell.row == m_row - 5 && cell.column == m_column)
-						current = &cell;
+				current = find_cell(m_row - 5, m_column);
 			}
 			if (!input.held(&InputState::mod) && !input.held(&InputState::enter)
 			    && !input.held(&InputState::alt)) {
@@ -398,10 +407,7 @@ export struct InstrumentScreen final : Screen {
 						last_column = CL::Math::max(last_column, cell.column);
 				m_column = CL::Math::clamp(m_column, 0, last_column);
 				int const selected_row { m_row - 5 };
-				if (selected_row < m_parameter_scroll)
-					m_parameter_scroll = selected_row;
-				if (selected_row >= m_parameter_scroll + 16)
-					m_parameter_scroll = selected_row - 15;
+				scroll_to(selected_row, 16);
 				for (auto const &region : layout.regions.iter()) {
 					if (selected_row < region.first
 					    || selected_row > region.second
@@ -433,10 +439,7 @@ export struct InstrumentScreen final : Screen {
 			constexpr int visible_rows { 11 };
 			if (m_row >= 5) {
 				int const selected_row { m_row - 5 };
-				if (selected_row < m_parameter_scroll)
-					m_parameter_scroll = selected_row;
-				if (selected_row >= m_parameter_scroll + visible_rows)
-					m_parameter_scroll = selected_row - visible_rows + 1;
+				scroll_to(selected_row, visible_rows);
 			}
 			if (columns_height <= visible_rows)
 				m_parameter_scroll = 0;
@@ -454,12 +457,9 @@ export struct InstrumentScreen final : Screen {
 		int parameter { -1 };
 		Layout::TrackerCell const *selected_cell { nullptr };
 		if (layout.custom && m_row >= 5) {
-			for (auto const &cell : layout.cells.iter())
-				if (cell.row == m_row - 5 && cell.column == m_column) {
-					selected_cell = &cell;
-					parameter = cell.parameter;
-					break;
-				}
+			selected_cell = find_cell(m_row - 5, m_column);
+			if (selected_cell)
+				parameter = selected_cell->parameter;
 		} else if (!layout.custom && m_row >= 5) {
 			parameter = first + (m_row - 5) + m_column * columns_height;
 			if (parameter >= count) {
@@ -477,13 +477,7 @@ export struct InstrumentScreen final : Screen {
 					    = CL::Math::max(selection_columns, cell.column + 1);
 			selection_columns = CL::Math::min(selection_columns, 32);
 			Cursor selection_cursor { .row = m_row - 5, .column = m_column };
-			auto find_cell { [&](int row,
-				                 int column) -> Layout::TrackerCell const * {
-				for (auto const &cell : layout.cells.iter())
-					if (cell.row == row && cell.column == column)
-						return &cell;
-				return nullptr;
-			} };
+
 			m_selection.update(
 			    ctx, selection_cursor, selection_rows, selection_columns,
 			    [&](int row, int column) -> GridClipboard::Cell {
@@ -873,6 +867,26 @@ export struct TableScreen final : Screen {
 		auto &instrument { ctx.data.project.instruments[m_id.value] };
 		auto &table { instrument.table };
 		int const previous_column { m_cursor.column };
+		auto clear_cell = [&](int row, int column) {
+			if (row == ProjectData::pattern_rows) {
+				if (column >= 2 && !(column & 1))
+					instrument.table_fx_rates[(column - 2) / 2] = 1;
+				return;
+			}
+
+			auto &step { table[row] };
+			if (column == 0)
+				step.transpose_set = false;
+			else if (column == 1)
+				step.volume = empty_value;
+			else {
+				auto &effect { step.effects[(column - 2) / 2] };
+				if ((column - 2) % 2 == 0)
+					effect = { };
+				else
+					effect.parameter = 0;
+			}
+		};
 		m_selection.update(
 		    ctx, m_cursor, ProjectData::pattern_rows + 1, 8,
 		    [&](int row, int column) -> GridClipboard::Cell {
@@ -914,25 +928,7 @@ export struct TableScreen final : Screen {
 					    effect.parameter = cell.value;
 			    }
 		    },
-		    [&](int row, int column) {
-			    if (row == ProjectData::pattern_rows) {
-				    if (column >= 2 && !(column & 1))
-					    instrument.table_fx_rates[(column - 2) / 2] = 1;
-				    return;
-			    }
-			    auto &step { table[row] };
-			    if (column == 0)
-				    step.transpose_set = false;
-			    else if (column == 1)
-				    step.volume = empty_value;
-			    else {
-				    auto &effect { step.effects[(column - 2) / 2] };
-				    if ((column - 2) % 2 == 0)
-					    effect = { };
-				    else
-					    effect.parameter = 0;
-			    }
-		    });
+		    clear_cell);
 		if (m_selection.mode == SelectionMode::None)
 			m_cursor.update(ctx.input, ProjectData::pattern_rows + 1, 8);
 		if (m_cursor.row == ProjectData::pattern_rows) {
@@ -1020,17 +1016,9 @@ export struct TableScreen final : Screen {
 					    }
 				    },
 				    [&] {
-					    if (column == 0)
-						    step.transpose_set = false;
-					    else if (column == 1)
-						    step.volume = empty_value;
-					    else {
-						    auto &effect { step.effects[(column - 2) / 2] };
-						    if ((column - 2) % 2 == 0)
-							    effect = { };
-						    else if (effect.id != empty_value)
-							    effect.parameter = 0;
-					    }
+					    if (column < 2 || (column - 2) % 2 == 0
+					        || step.effects[(column - 2) / 2].id != empty_value)
+						    clear_cell(m_cursor.row, column);
 				    },
 				    max_value);
 		}

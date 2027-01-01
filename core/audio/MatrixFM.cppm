@@ -8,6 +8,41 @@ import :MatrixFMVoice;
 export namespace HexKit {
 
 namespace InstrumentParameters {
+#define MATRIX_OPERATOR(n, carrier) \
+	{ #n "W", "Operator " #n " Waveform", 0, 0, 5 }, \
+	    { #n "C", "Operator " #n " Coarse", 1, 0, 255 }, \
+	    { #n "F", "Operator " #n " Fine cents", 128, 0, 255 }, \
+	    { #n "L", "Operator " #n " Level", 255, 0, 255 }, \
+	    { #n "O", "Operator " #n " Carrier output", carrier, 0, 255 }, \
+	    { #n "P", "Operator " #n " Phase offset", 0, 0, 255 }, \
+	    { #n "D", "Operator " #n " Pulse width", 128, 0, 255 }, \
+	    { #n "M", "Operator " #n " Fixed frequency mode", 0, 0, 1 },
+#define MATRIX_ENVELOPE(n) \
+	{ "E" #n "A", "Operator " #n " envelope Attack", 0 }, \
+	    { "E" #n "D", "Operator " #n " envelope Decay", 0 }, \
+	    { "E" #n "S", "Operator " #n " envelope Sustain", 255 }, \
+	    { "E" #n "R", "Operator " #n " envelope Release", 24 },
+#define MATRIX_DX_ENVELOPE(n) \
+	{ #n "R1", "Operator " #n " DX envelope rate 1", 99, 0, 99 }, \
+	    { #n "R2", "Operator " #n " DX envelope rate 2", 99, 0, 99 }, \
+	    { #n "R3", "Operator " #n " DX envelope rate 3", 99, 0, 99 }, \
+	    { #n "R4", "Operator " #n " DX envelope rate 4", 99, 0, 99 }, \
+	    { #n "L1", "Operator " #n " DX envelope level 1", 99, 0, 99 }, \
+	    { #n "L2", "Operator " #n " DX envelope level 2", 99, 0, 99 }, \
+	    { #n "L3", "Operator " #n " DX envelope level 3", 99, 0, 99 }, \
+	    { #n "L4", "Operator " #n " DX envelope level 4", 0, 0, 99 },
+#define MATRIX_DX_FREQUENCY(n) \
+	{ #n "DC", "Operator " #n " DX frequency coarse", 1, 0, 31 }, \
+	    { #n "DF", "Operator " #n " DX frequency fine", 0, 0, 99 }, \
+	    { #n "DD", "Operator " #n " DX frequency detune", 7, 0, 14 },
+#define MATRIX_ROUTE(source, dest, value) \
+	{ #source #dest, "Operator " #source " to " #dest, value },
+#define MATRIX_ROUTES(n, first) \
+	MATRIX_ROUTE(n, 1, first) \
+	MATRIX_ROUTE(n, 2, 0) MATRIX_ROUTE(n, 3, 0) MATRIX_ROUTE(n, 4, 0) \
+	    MATRIX_ROUTE(n, 5, 0) MATRIX_ROUTE(n, 6, 0)
+#define MATRIX_RESET(n) { "R" #n, "Operator " #n " phase reset", 1, 0, 1 },
+
 inline ParameterDefinition const matrixfm[] {
 	{ "OPS", "Active operators", 2, 1, 6 },
 	{ "VOL", "Volume", 192 },
@@ -19,190 +54,30 @@ inline ParameterDefinition const matrixfm[] {
 	{ "CHO", "Chorus send" },
 	{ "DEL", "Delay send" },
 	{ "REV", "Reverb send" },
-	{ "1W", "Operator 1 Waveform", 0, 0, 5 },
-	{ "1C", "Operator 1 Coarse", 1, 0, 255 },
-	{ "1F", "Operator 1 Fine cents", 128, 0, 255 },
-	{ "1L", "Operator 1 Level", 255, 0, 255 },
-	{ "1O", "Operator 1 Carrier output", 255, 0, 255 },
-	{ "1P", "Operator 1 Phase offset", 0, 0, 255 },
-	{ "1D", "Operator 1 Pulse width", 128, 0, 255 },
-	{ "1M", "Operator 1 Fixed frequency mode", 0, 0, 1 },
-	{ "2W", "Operator 2 Waveform", 0, 0, 5 },
-	{ "2C", "Operator 2 Coarse", 1, 0, 255 },
-	{ "2F", "Operator 2 Fine cents", 128, 0, 255 },
-	{ "2L", "Operator 2 Level", 255, 0, 255 },
-	{ "2O", "Operator 2 Carrier output", 0, 0, 255 },
-	{ "2P", "Operator 2 Phase offset", 0, 0, 255 },
-	{ "2D", "Operator 2 Pulse width", 128, 0, 255 },
-	{ "2M", "Operator 2 Fixed frequency mode", 0, 0, 1 },
-	{ "3W", "Operator 3 Waveform", 0, 0, 5 },
-	{ "3C", "Operator 3 Coarse", 1, 0, 255 },
-	{ "3F", "Operator 3 Fine cents", 128, 0, 255 },
-	{ "3L", "Operator 3 Level", 255, 0, 255 },
-	{ "3O", "Operator 3 Carrier output", 0, 0, 255 },
-	{ "3P", "Operator 3 Phase offset", 0, 0, 255 },
-	{ "3D", "Operator 3 Pulse width", 128, 0, 255 },
-	{ "3M", "Operator 3 Fixed frequency mode", 0, 0, 1 },
-	{ "4W", "Operator 4 Waveform", 0, 0, 5 },
-	{ "4C", "Operator 4 Coarse", 1, 0, 255 },
-	{ "4F", "Operator 4 Fine cents", 128, 0, 255 },
-	{ "4L", "Operator 4 Level", 255, 0, 255 },
-	{ "4O", "Operator 4 Carrier output", 0, 0, 255 },
-	{ "4P", "Operator 4 Phase offset", 0, 0, 255 },
-	{ "4D", "Operator 4 Pulse width", 128, 0, 255 },
-	{ "4M", "Operator 4 Fixed frequency mode", 0, 0, 1 },
-	{ "5W", "Operator 5 Waveform", 0, 0, 5 },
-	{ "5C", "Operator 5 Coarse", 1, 0, 255 },
-	{ "5F", "Operator 5 Fine cents", 128, 0, 255 },
-	{ "5L", "Operator 5 Level", 255, 0, 255 },
-	{ "5O", "Operator 5 Carrier output", 0, 0, 255 },
-	{ "5P", "Operator 5 Phase offset", 0, 0, 255 },
-	{ "5D", "Operator 5 Pulse width", 128, 0, 255 },
-	{ "5M", "Operator 5 Fixed frequency mode", 0, 0, 1 },
-	{ "6W", "Operator 6 Waveform", 0, 0, 5 },
-	{ "6C", "Operator 6 Coarse", 1, 0, 255 },
-	{ "6F", "Operator 6 Fine cents", 128, 0, 255 },
-	{ "6L", "Operator 6 Level", 255, 0, 255 },
-	{ "6O", "Operator 6 Carrier output", 0, 0, 255 },
-	{ "6P", "Operator 6 Phase offset", 0, 0, 255 },
-	{ "6D", "Operator 6 Pulse width", 128, 0, 255 },
-	{ "6M", "Operator 6 Fixed frequency mode", 0, 0, 1 },
-	{ "11", "Operator 1 to 1", 0 },
-	{ "12", "Operator 1 to 2", 0 },
-	{ "13", "Operator 1 to 3", 0 },
-	{ "14", "Operator 1 to 4", 0 },
-	{ "15", "Operator 1 to 5", 0 },
-	{ "16", "Operator 1 to 6", 0 },
-	{ "21", "Operator 2 to 1", 64 },
-	{ "22", "Operator 2 to 2", 0 },
-	{ "23", "Operator 2 to 3", 0 },
-	{ "24", "Operator 2 to 4", 0 },
-	{ "25", "Operator 2 to 5", 0 },
-	{ "26", "Operator 2 to 6", 0 },
-	{ "31", "Operator 3 to 1", 0 },
-	{ "32", "Operator 3 to 2", 0 },
-	{ "33", "Operator 3 to 3", 0 },
-	{ "34", "Operator 3 to 4", 0 },
-	{ "35", "Operator 3 to 5", 0 },
-	{ "36", "Operator 3 to 6", 0 },
-	{ "41", "Operator 4 to 1", 0 },
-	{ "42", "Operator 4 to 2", 0 },
-	{ "43", "Operator 4 to 3", 0 },
-	{ "44", "Operator 4 to 4", 0 },
-	{ "45", "Operator 4 to 5", 0 },
-	{ "46", "Operator 4 to 6", 0 },
-	{ "51", "Operator 5 to 1", 0 },
-	{ "52", "Operator 5 to 2", 0 },
-	{ "53", "Operator 5 to 3", 0 },
-	{ "54", "Operator 5 to 4", 0 },
-	{ "55", "Operator 5 to 5", 0 },
-	{ "56", "Operator 5 to 6", 0 },
-	{ "61", "Operator 6 to 1", 0 },
-	{ "62", "Operator 6 to 2", 0 },
-	{ "63", "Operator 6 to 3", 0 },
-	{ "64", "Operator 6 to 4", 0 },
-	{ "65", "Operator 6 to 5", 0 },
-	{ "66", "Operator 6 to 6", 0 },
-	{ "E1A", "Operator 1 envelope Attack", 0 },
-	{ "E1D", "Operator 1 envelope Decay", 0 },
-	{ "E1S", "Operator 1 envelope Sustain", 255 },
-	{ "E1R", "Operator 1 envelope Release", 24 },
-	{ "E2A", "Operator 2 envelope Attack", 0 },
-	{ "E2D", "Operator 2 envelope Decay", 0 },
-	{ "E2S", "Operator 2 envelope Sustain", 255 },
-	{ "E2R", "Operator 2 envelope Release", 24 },
-	{ "E3A", "Operator 3 envelope Attack", 0 },
-	{ "E3D", "Operator 3 envelope Decay", 0 },
-	{ "E3S", "Operator 3 envelope Sustain", 255 },
-	{ "E3R", "Operator 3 envelope Release", 24 },
-	{ "E4A", "Operator 4 envelope Attack", 0 },
-	{ "E4D", "Operator 4 envelope Decay", 0 },
-	{ "E4S", "Operator 4 envelope Sustain", 255 },
-	{ "E4R", "Operator 4 envelope Release", 24 },
-	{ "E5A", "Operator 5 envelope Attack", 0 },
-	{ "E5D", "Operator 5 envelope Decay", 0 },
-	{ "E5S", "Operator 5 envelope Sustain", 255 },
-	{ "E5R", "Operator 5 envelope Release", 24 },
-	{ "E6A", "Operator 6 envelope Attack", 0 },
-	{ "E6D", "Operator 6 envelope Decay", 0 },
-	{ "E6S", "Operator 6 envelope Sustain", 255 },
-	{ "E6R", "Operator 6 envelope Release", 24 },
-	{ "R1", "Operator 1 phase reset", 1, 0, 1 },
-	{ "R2", "Operator 2 phase reset", 1, 0, 1 },
-	{ "R3", "Operator 3 phase reset", 1, 0, 1 },
-	{ "R4", "Operator 4 phase reset", 1, 0, 1 },
-	{ "R5", "Operator 5 phase reset", 1, 0, 1 },
-	{ "R6", "Operator 6 phase reset", 1, 0, 1 },
-	{ "1R1", "Operator 1 DX envelope rate 1", 99, 0, 99 },
-	{ "1R2", "Operator 1 DX envelope rate 2", 99, 0, 99 },
-	{ "1R3", "Operator 1 DX envelope rate 3", 99, 0, 99 },
-	{ "1R4", "Operator 1 DX envelope rate 4", 99, 0, 99 },
-	{ "1L1", "Operator 1 DX envelope level 1", 99, 0, 99 },
-	{ "1L2", "Operator 1 DX envelope level 2", 99, 0, 99 },
-	{ "1L3", "Operator 1 DX envelope level 3", 99, 0, 99 },
-	{ "1L4", "Operator 1 DX envelope level 4", 0, 0, 99 },
-	{ "2R1", "Operator 2 DX envelope rate 1", 99, 0, 99 },
-	{ "2R2", "Operator 2 DX envelope rate 2", 99, 0, 99 },
-	{ "2R3", "Operator 2 DX envelope rate 3", 99, 0, 99 },
-	{ "2R4", "Operator 2 DX envelope rate 4", 99, 0, 99 },
-	{ "2L1", "Operator 2 DX envelope level 1", 99, 0, 99 },
-	{ "2L2", "Operator 2 DX envelope level 2", 99, 0, 99 },
-	{ "2L3", "Operator 2 DX envelope level 3", 99, 0, 99 },
-	{ "2L4", "Operator 2 DX envelope level 4", 0, 0, 99 },
-	{ "3R1", "Operator 3 DX envelope rate 1", 99, 0, 99 },
-	{ "3R2", "Operator 3 DX envelope rate 2", 99, 0, 99 },
-	{ "3R3", "Operator 3 DX envelope rate 3", 99, 0, 99 },
-	{ "3R4", "Operator 3 DX envelope rate 4", 99, 0, 99 },
-	{ "3L1", "Operator 3 DX envelope level 1", 99, 0, 99 },
-	{ "3L2", "Operator 3 DX envelope level 2", 99, 0, 99 },
-	{ "3L3", "Operator 3 DX envelope level 3", 99, 0, 99 },
-	{ "3L4", "Operator 3 DX envelope level 4", 0, 0, 99 },
-	{ "4R1", "Operator 4 DX envelope rate 1", 99, 0, 99 },
-	{ "4R2", "Operator 4 DX envelope rate 2", 99, 0, 99 },
-	{ "4R3", "Operator 4 DX envelope rate 3", 99, 0, 99 },
-	{ "4R4", "Operator 4 DX envelope rate 4", 99, 0, 99 },
-	{ "4L1", "Operator 4 DX envelope level 1", 99, 0, 99 },
-	{ "4L2", "Operator 4 DX envelope level 2", 99, 0, 99 },
-	{ "4L3", "Operator 4 DX envelope level 3", 99, 0, 99 },
-	{ "4L4", "Operator 4 DX envelope level 4", 0, 0, 99 },
-	{ "5R1", "Operator 5 DX envelope rate 1", 99, 0, 99 },
-	{ "5R2", "Operator 5 DX envelope rate 2", 99, 0, 99 },
-	{ "5R3", "Operator 5 DX envelope rate 3", 99, 0, 99 },
-	{ "5R4", "Operator 5 DX envelope rate 4", 99, 0, 99 },
-	{ "5L1", "Operator 5 DX envelope level 1", 99, 0, 99 },
-	{ "5L2", "Operator 5 DX envelope level 2", 99, 0, 99 },
-	{ "5L3", "Operator 5 DX envelope level 3", 99, 0, 99 },
-	{ "5L4", "Operator 5 DX envelope level 4", 0, 0, 99 },
-	{ "6R1", "Operator 6 DX envelope rate 1", 99, 0, 99 },
-	{ "6R2", "Operator 6 DX envelope rate 2", 99, 0, 99 },
-	{ "6R3", "Operator 6 DX envelope rate 3", 99, 0, 99 },
-	{ "6R4", "Operator 6 DX envelope rate 4", 99, 0, 99 },
-	{ "6L1", "Operator 6 DX envelope level 1", 99, 0, 99 },
-	{ "6L2", "Operator 6 DX envelope level 2", 99, 0, 99 },
-	{ "6L3", "Operator 6 DX envelope level 3", 99, 0, 99 },
-	{ "6L4", "Operator 6 DX envelope level 4", 0, 0, 99 },
-	{ "DXM", "DX envelope and frequency mode", 0, 0, 1 },
-	{ "1DC", "Operator 1 DX frequency coarse", 1, 0, 31 },
-	{ "1DF", "Operator 1 DX frequency fine", 0, 0, 99 },
-	{ "1DD", "Operator 1 DX frequency detune", 7, 0, 14 },
-	{ "2DC", "Operator 2 DX frequency coarse", 1, 0, 31 },
-	{ "2DF", "Operator 2 DX frequency fine", 0, 0, 99 },
-	{ "2DD", "Operator 2 DX frequency detune", 7, 0, 14 },
-	{ "3DC", "Operator 3 DX frequency coarse", 1, 0, 31 },
-	{ "3DF", "Operator 3 DX frequency fine", 0, 0, 99 },
-	{ "3DD", "Operator 3 DX frequency detune", 7, 0, 14 },
-	{ "4DC", "Operator 4 DX frequency coarse", 1, 0, 31 },
-	{ "4DF", "Operator 4 DX frequency fine", 0, 0, 99 },
-	{ "4DD", "Operator 4 DX frequency detune", 7, 0, 14 },
-	{ "5DC", "Operator 5 DX frequency coarse", 1, 0, 31 },
-	{ "5DF", "Operator 5 DX frequency fine", 0, 0, 99 },
-	{ "5DD", "Operator 5 DX frequency detune", 7, 0, 14 },
-	{ "6DC", "Operator 6 DX frequency coarse", 1, 0, 31 },
-	{ "6DF", "Operator 6 DX frequency fine", 0, 0, 99 },
-	{ "6DD", "Operator 6 DX frequency detune", 7, 0, 14 },
-	{ "HQ", "Modern FM (4x, curved depth, ratio 0=0.5, fixed 1+16x Hz)", 1, 0,
-	    1 },
+	MATRIX_OPERATOR(1, 255) MATRIX_OPERATOR(2, 0) MATRIX_OPERATOR(
+	    3, 0) MATRIX_OPERATOR(4, 0) MATRIX_OPERATOR(5, 0) MATRIX_OPERATOR(6,
+	    0) MATRIX_ROUTES(1, 0) MATRIX_ROUTES(2, 64) MATRIX_ROUTES(3,
+	    0) MATRIX_ROUTES(4, 0) MATRIX_ROUTES(5, 0) MATRIX_ROUTES(6,
+	    0) MATRIX_ENVELOPE(1) MATRIX_ENVELOPE(2) MATRIX_ENVELOPE(3)
+	    MATRIX_ENVELOPE(4) MATRIX_ENVELOPE(5) MATRIX_ENVELOPE(6) MATRIX_RESET(1)
+	        MATRIX_RESET(2) MATRIX_RESET(3) MATRIX_RESET(4) MATRIX_RESET(5)
+	            MATRIX_RESET(6) MATRIX_DX_ENVELOPE(1) MATRIX_DX_ENVELOPE(2)
+	                MATRIX_DX_ENVELOPE(3) MATRIX_DX_ENVELOPE(4)
+	                    MATRIX_DX_ENVELOPE(5) MATRIX_DX_ENVELOPE(6) {
+	                        "DXM", "DX envelope and frequency mode", 0, 0, 1 },
+	MATRIX_DX_FREQUENCY(1) MATRIX_DX_FREQUENCY(2) MATRIX_DX_FREQUENCY(3)
+	    MATRIX_DX_FREQUENCY(4) MATRIX_DX_FREQUENCY(5) MATRIX_DX_FREQUENCY(6) {
+	        "HQ", "Modern FM (4x, curved depth, ratio 0=0.5, fixed 1+16x Hz)",
+	        1, 0, 1 },
 };
+
+#undef MATRIX_OPERATOR
+#undef MATRIX_ENVELOPE
+#undef MATRIX_DX_ENVELOPE
+#undef MATRIX_DX_FREQUENCY
+#undef MATRIX_ROUTE
+#undef MATRIX_ROUTES
+#undef MATRIX_RESET
 
 }
 

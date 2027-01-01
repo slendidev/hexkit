@@ -268,8 +268,7 @@ public:
 					}
 				}
 
-				if (m_playing)
-					tick(data, buffer.sample_rate);
+				tick(data, buffer.sample_rate);
 				bool active { false }, stopped { false };
 
 				for (auto const &track : m_tracks.iter()) {
@@ -294,10 +293,10 @@ public:
 				    += buffer.sample_rate * 60.0 / (tempo * ticks_per_beat);
 			}
 
-			if (m_playing)
+			if (m_playing) {
 				m_frames_to_tick -= 1;
-			if (m_playing)
 				advance_fast_tables(data, buffer.sample_rate);
+			}
 			MixBus buses;
 
 			for (int track { }; track < ProjectData::tracks; ++track) {

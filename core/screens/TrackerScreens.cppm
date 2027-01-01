@@ -56,6 +56,15 @@ auto is_chain_content_empty(
 	return true;
 }
 
+template<typename IsEmpty>
+auto unused_id(bool const (&used)[256], IsEmpty is_empty) -> CL::Option<u8>
+{
+	for (int id { 0 }; id < 255; ++id)
+		if (!used[id] && is_empty(id))
+			return static_cast<u8>(id);
+	return { };
+}
+
 auto unused_chain(AppData const &data, int skip_row, int skip_column)
     -> CL::Option<u8>
 {
@@ -66,10 +75,8 @@ auto unused_chain(AppData const &data, int skip_row, int skip_column)
 			if ((row != skip_row || column != skip_column)
 			    && data.project.song[row][column].value != empty_value)
 				used[data.project.song[row][column].value] = true;
-	for (int id { 0 }; id < 255; ++id)
-		if (!used[id] && is_chain_empty(data.project.chains[id]))
-			return static_cast<u8>(id);
-	return { };
+	return unused_id(
+	    used, [&](int id) { return is_chain_empty(data.project.chains[id]); });
 }
 
 auto unused_phrase(AppData const &data, int chain_id, int skip_row)
@@ -82,10 +89,8 @@ auto unused_phrase(AppData const &data, int chain_id, int skip_row)
 			if ((id != chain_id || row != skip_row)
 			    && data.project.chains[id][row].phrase.value != empty_value)
 				used[data.project.chains[id][row].phrase.value] = true;
-	for (int id { 0 }; id < 255; ++id)
-		if (!used[id] && is_phrase_empty(data.project.phrases[id]))
-			return static_cast<u8>(id);
-	return { };
+	return unused_id(used,
+	    [&](int id) { return is_phrase_empty(data.project.phrases[id]); });
 }
 
 constexpr Column song_columns[] {
@@ -218,26 +223,25 @@ export struct ChainScreen final : Screen {
 	void tick(ScreenContext &ctx) override
 	{
 		auto &chain { ctx.data.project.chains[m_id.value] };
+		auto cell_value = [&](int row, int column) -> u8 & {
+			auto &step { chain[row] };
+
+			return column == 0 ? step.phrase.value : step.transpose;
+		};
+		auto clear_cell = [&](int row, int column) {
+			cell_value(row, column)
+			    = column == 0 ? empty_value : ChainStep { }.transpose;
+		};
 		m_selection.update(
 		    ctx, m_cursor, ProjectData::pattern_rows, 2,
 		    [&](int row, int column) -> GridClipboard::Cell {
-			    auto const &step { chain[row] };
-			    return { .value
-				    = column == 0 ? step.phrase.value : step.transpose,
+			    return { .value = cell_value(row, column),
 				    .kind = static_cast<u8>(2 + column) };
 		    },
 		    [&](int row, int column, GridClipboard::Cell cell) {
-			    if (column == 0)
-				    chain[row].phrase = PhraseId { cell.value };
-			    else
-				    chain[row].transpose = cell.value;
+			    cell_value(row, column) = cell.value;
 		    },
-		    [&](int row, int column) {
-			    if (column == 0)
-				    chain[row].phrase = { };
-			    else
-				    chain[row].transpose = ChainStep { }.transpose;
-		    });
+		    clear_cell);
 		auto &step { chain[m_cursor.row] };
 		if (m_selection.mode == SelectionMode::None && m_cursor.column == 0
 		    && m_tap.update(
@@ -253,17 +257,9 @@ export struct ChainScreen final : Screen {
 			    m_cursor.column == 0 ? id_value(step.phrase)
 			                         : CL::Option<u8> { step.transpose },
 			    [&](u8 value) {
-				    if (m_cursor.column == 0)
-					    step.phrase = PhraseId { value };
-				    else
-					    step.transpose = value;
+				    cell_value(m_cursor.row, m_cursor.column) = value;
 			    },
-			    [&] {
-				    if (m_cursor.column == 0)
-					    step.phrase = { };
-				    else
-					    step.transpose = ChainStep { }.transpose;
-			    },
+			    [&] { clear_cell(m_cursor.row, m_cursor.column); },
 			    m_cursor.column == 0 ? 254 : 255);
 		draw_grid(
 		    ctx, m_cursor, chain_columns, ProjectData::pattern_rows,
@@ -358,41 +354,26 @@ export struct PhraseScreen final : Screen {
 	void tick(ScreenContext &ctx) override
 	{
 		auto &phrase { ctx.data.project.phrases[m_id.value] };
+		auto cell_value = [&](int row, int column) -> u8 & {
+			auto &step { phrase[row] };
+			if (column == 0)
+				return step.note;
+			if (column == 1)
+				return step.velocity;
+			if (column == 2)
+				return step.instrument.value;
+			auto &effect { step.effects[(column - 3) / 2] };
+			return (column - 3) % 2 == 0 ? effect.id : effect.parameter;
+		};
 		m_selection.update(
 		    ctx, m_cursor, ProjectData::pattern_rows, 9,
 		    [&](int row, int column) -> GridClipboard::Cell {
-			    auto const &step { phrase[row] };
-			    u8 value { };
-			    if (column == 0)
-				    value = step.note;
-			    else if (column == 1)
-				    value = step.velocity;
-			    else if (column == 2)
-				    value = step.instrument.value;
-			    else {
-				    auto const &effect { step.effects[(column - 3) / 2] };
-				    value
-				        = (column - 3) % 2 == 0 ? effect.id : effect.parameter;
-			    }
-			    return { .value = value,
+			    return { .value = cell_value(row, column),
 				    .kind = static_cast<u8>(
 				        column < 3 ? 4 + column : 7 + (column - 3) % 2) };
 		    },
 		    [&](int row, int column, GridClipboard::Cell cell) {
-			    auto &step { phrase[row] };
-			    if (column == 0)
-				    step.note = cell.value;
-			    else if (column == 1)
-				    step.velocity = cell.value;
-			    else if (column == 2)
-				    step.instrument = InstrumentId { cell.value };
-			    else {
-				    auto &effect { step.effects[(column - 3) / 2] };
-				    if ((column - 3) % 2 == 0)
-					    effect.id = cell.value;
-				    else
-					    effect.parameter = cell.value;
-			    }
+			    cell_value(row, column) = cell.value;
 		    },
 		    [&](int row, int column) {
 			    auto &step { phrase[row] };

@@ -330,17 +330,25 @@ private:
 		};
 		auto const &v { voices[index] };
 		auto &p { instrument.parameters };
-		p.set(0, v.shape);
-		p.set(1, v.size);
-		p.set(2, v.filter);
-		p.set(3, v.cutoff);
-		p.set(4, v.resonance);
-		p.set(6, v.chorus);
-		p.set(7, v.delay);
-		p.set(8, v.reverb);
-		p.set(9, v.multiply);
-		p.set(10, v.warp);
-		p.set(13, v.drive);
+		struct ParameterValue {
+			usize index;
+			u8 value;
+		};
+		ParameterValue const values[] {
+			{ 0, v.shape },
+			{ 1, v.size },
+			{ 2, v.filter },
+			{ 3, v.cutoff },
+			{ 4, v.resonance },
+			{ 6, v.chorus },
+			{ 7, v.delay },
+			{ 8, v.reverb },
+			{ 9, v.multiply },
+			{ 10, v.warp },
+			{ 13, v.drive },
+		};
+		for (auto const &value : values)
+			p.set(value.index, value.value);
 		set_envelope(
 		    instrument.mods[0], v.attack, v.decay, v.sustain, v.release);
 		if (v.filter_env)
@@ -480,17 +488,14 @@ private:
 			bool const carrier { p.get(base + 4) != 0 };
 			p.set(base + 1, v.ratio[op]);
 			p.set(base + 3, v.level[op]);
-			p.set(envelope, v.attack);
-			p.set(envelope + 1, carrier ? v.decay : v.mod_decay);
+			p.set(envelope,
+			    carrier ? v.attack : static_cast<u8>(v.attack / (op + 1)));
+			p.set(envelope + 1,
+			    carrier ? v.decay
+			            : static_cast<u8>(v.mod_decay / (1 + op % 3)));
 			p.set(envelope + 2, carrier ? v.sustain : v.mod_sustain);
-			p.set(envelope + 3, v.release);
-			// Separate transient, sustained and ensemble operators.
-			if (!carrier) {
-				p.set(envelope, static_cast<u8>(v.attack / (op + 1)));
-				p.set(
-				    envelope + 1, static_cast<u8>(v.mod_decay / (1 + op % 3)));
-				p.set(envelope + 3, static_cast<u8>(v.release / 2));
-			}
+			p.set(envelope + 3,
+			    carrier ? v.release : static_cast<u8>(v.release / 2));
 			if (index == 3 || index == 9 || (index >= 29 && index <= 33)) {
 				p.set(base + 2,
 				    static_cast<u8>(128 + (op % 2 ? -1 : 1) * (3 + op * 3)));
