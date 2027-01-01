@@ -37,7 +37,8 @@ auto is_phrase_empty(ProjectData::Phrase const &phrase) -> bool
 			return false;
 
 		for (int i { 0 }; i < 3; ++i)
-			if (step.effects[i].id != empty_value)
+			if (step.effects[i].id != empty_value
+			    || step.effects[i].parameter != 0)
 				return false;
 	}
 
@@ -93,6 +94,238 @@ auto unused_phrase(AppData const &data, int chain_id, int skip_row)
 	    [&](int id) { return is_phrase_empty(data.project.phrases[id]); });
 }
 
+// A slot is available only if it is both unreferenced and pristine.
+auto instrument_empty(Instrument const &i) -> bool
+{
+	if (i.type || !i.name.is_empty() || !i.transpose || i.table_tick != 1
+	    || !i.sample_path.is_empty() || i.sample.size()
+	    || i.sample.soundfont.get())
+		return false;
+
+	for (usize n { }; n < i.parameters.size(); ++n)
+		if (i.parameters.get(n) != i.parameters.definition(n).default_value)
+			return false;
+
+	for (auto const &m : i.mods.iter()) {
+		InstrumentMod const d { };
+		if (m.type != d.type || m.target != d.target || m.depth != d.depth
+		    || m.attack != d.attack || m.hold != d.hold || m.decay != d.decay
+		    || m.sustain != d.sustain || m.release != d.release
+		    || m.peak != d.peak || m.oscillator != d.oscillator
+		    || m.trigger != d.trigger || m.frequency != d.frequency
+		    || m.source != d.source || m.low != d.low || m.high != d.high)
+			return false;
+	}
+
+	for (auto rate : i.table_fx_rates.iter())
+		if (rate != 1)
+			return false;
+
+	for (auto const &step : i.table.iter()) {
+		if (step.transpose || step.transpose_set || step.volume != empty_value)
+			return false;
+
+		for (auto const &fx : step.effects.iter())
+			if (fx.id != empty_value || fx.parameter)
+				return false;
+	}
+
+	return true;
+}
+
+struct CloneSlots {
+	bool chains[256] { }, phrases[256] { }, instruments[256] { };
+
+	explicit CloneSlots(AppData const &data)
+	{
+		auto const &p { data.project };
+		for (auto const &row : p.song.iter())
+			for (auto id : row.iter())
+				chains[id.value] = true;
+
+		for (auto const &chain : p.chains.iter())
+			for (auto const &step : chain.iter())
+				phrases[step.phrase.value] = true;
+
+		for (auto const &phrase : p.phrases.iter())
+			for (auto const &step : phrase.iter())
+				instruments[step.instrument.value] = true;
+
+		instruments[data.focused_instrument.value] = true;
+		for (int n { }; n < 255; ++n) {
+			chains[n] |= !is_chain_empty(p.chains[n]);
+			phrases[n] |= !is_phrase_empty(p.phrases[n]);
+			instruments[n] |= !instrument_empty(p.instruments[n]);
+		}
+	}
+
+	static auto take(bool (&used)[256]) -> u8
+	{
+		for (int n { }; n < 255; ++n)
+			if (!used[n]) {
+				used[n] = true;
+				return static_cast<u8>(n);
+			}
+		return empty_value;
+	}
+};
+
+void copy_instrument(AppData &data, u8 from, u8 to)
+{
+	auto const &source { data.project.instruments[from] };
+	auto &target { data.project.instruments[to] };
+	auto const generation { target.sample.generation + 1 };
+	target.type = source.type;
+	target.name = source.name;
+	target.transpose = source.transpose;
+	target.table_tick = source.table_tick;
+	target.table_fx_rates = source.table_fx_rates;
+	target.table = source.table;
+	target.mods = source.mods;
+	target.sample_path = source.sample_path;
+	target.sample = source.sample;
+	target.sample.generation = generation;
+	target.parameters.reset(data.instrument_types[source.type].parameters);
+	for (usize n { }; n < source.parameters.size(); ++n)
+		target.parameters.set(n, source.parameters.get(n));
+}
+
+// Each additional EDIT press while MOD remains held upgrades the clone.
+// Reserve every destination before changing any project data.
+auto clone_reference(AppData &data, u8 &reference, int kind, int depth) -> bool
+{
+	if (reference == empty_value)
+		return false;
+	
+	CloneSlots slots { data };
+	auto &p { data.project };
+
+	if (kind == 2) {
+		auto const dest { CloneSlots::take(slots.instruments) };
+		if (dest == empty_value)
+			return false;
+		copy_instrument(data, reference, dest);
+		reference = dest;
+		return true;
+	}
+
+	if (kind == 1) {
+		auto const dest { CloneSlots::take(slots.phrases) };
+		if (dest == empty_value)
+			return false;
+		p.phrases[dest] = p.phrases[reference];
+		reference = dest;
+		return true;
+	}
+
+	if (depth == 1) {
+		auto const dest { CloneSlots::take(slots.chains) };
+		if (dest == empty_value)
+			return false;
+		p.chains[dest] = p.chains[reference];
+		reference = dest;
+		return true;
+	}
+
+	u8 map[256];
+	for (auto &id : map)
+		id = empty_value;
+
+	auto &chain { p.chains[reference] };
+	for (auto const &step : chain.iter()) {
+		auto const phrase { step.phrase.value };
+		if (phrase == empty_value)
+			continue;
+
+		if (depth == 2 && map[phrase] == empty_value) {
+			map[phrase] = CloneSlots::take(slots.phrases);
+			if (map[phrase] == empty_value)
+				return false;
+		} else {
+			for (auto const &note : p.phrases[phrase].iter()) {
+				auto const id { note.instrument.value };
+				if (id != empty_value && map[id] == empty_value) {
+					map[id] = CloneSlots::take(slots.instruments);
+					if (map[id] == empty_value)
+						return false;
+				}
+			}
+		}
+	}
+
+	for (int n { }; n < 255; ++n) {
+		if (map[n] != empty_value) {
+			if (depth == 2)
+				p.phrases[map[n]] = p.phrases[n];
+			else
+				copy_instrument(data, static_cast<u8>(n), map[n]);
+		}
+	}
+
+	bool visited[256] { };
+	for (auto &step : chain.iter()) {
+		auto &id { step.phrase.value };
+		if (id == empty_value)
+			continue;
+
+		if (depth == 2) {
+			id = map[id];
+		} else if (!visited[id]) {
+			visited[id] = true;
+			for (auto &note : p.phrases[id].iter())
+				if (note.instrument.value != empty_value)
+					note.instrument.value = map[note.instrument.value];
+		}
+	}
+
+	return true;
+}
+
+struct CloneShortcut {
+	int depth { };
+	bool armed { };
+
+	auto update(ScreenContext &ctx, GridSelection &selection, u8 &id, int kind,
+	    bool eligible = true) -> bool
+	{
+		auto const &input { ctx.input };
+		if (!input.held(&InputState::mod) || input.navigation_moved()
+		    || input.page_changed() || input.pressed(&InputState::up)
+		    || input.pressed(&InputState::down)
+		    || input.pressed(&InputState::left)
+		    || input.pressed(&InputState::right)) {
+			armed = false;
+			depth = 0;
+		}
+
+		if (eligible && id != empty_value && input.held(&InputState::mod)
+		    && input.pressed(&InputState::alt)) {
+			armed = selection.mode == SelectionMode::None;
+			depth = 0;
+		}
+
+		if (!input.held(&InputState::mod) || !armed || !eligible
+		    || !input.pressed(&InputState::enter)
+		    || input.held(&InputState::alt))
+			return false;
+
+		selection.mode = SelectionMode::None;
+		selection.copy_pending = false;
+		if (depth < (kind == 0 ? 3 : 1)) {
+			if (clone_reference(ctx.data, id, kind, depth + 1)) {
+				++depth;
+				ctx.data.status_hint = depth == 3 ? "Cloned instruments"
+				    : depth == 2                  ? "Cloned phrases"
+				                                  : "Cloned";
+				if (kind == 2)
+					ctx.data.focused_instrument = InstrumentId { id };
+			} else
+				ctx.data.status_hint = "No free clone slots";
+		}
+		return true;
+	}
+};
+
 constexpr Column song_columns[] {
 	{ "1", 32 },
 	{ "2", 32 },
@@ -117,6 +350,8 @@ constexpr Column phrase_columns[] {
 	{ "", 24 },
 };
 export struct SongScreen final : Screen {
+	void leave() noexcept override { m_clone = { }; }
+
 	auto name() const -> CL::StringView override { return "Song"; }
 
 	auto shorthand() const -> char override { return 'S'; }
@@ -139,15 +374,17 @@ export struct SongScreen final : Screen {
 	void tick(ScreenContext &ctx) override
 	{
 		auto &song { ctx.data.project.song };
-		m_selection.update(
-		    ctx, m_cursor, ProjectData::song_rows, 8,
-		    [&](int row, int column) -> GridClipboard::Cell {
-			    return { .value = song[row][column].value, .kind = 1 };
-		    },
-		    [&](int row, int column, GridClipboard::Cell cell) {
-			    song[row][column] = ChainId { cell.value };
-		    },
-		    [&](int row, int column) { song[row][column] = { }; });
+		if (!m_clone.update(
+		        ctx, m_selection, song[m_cursor.row][m_cursor.column].value, 0))
+			m_selection.update(
+			    ctx, m_cursor, ProjectData::song_rows, 8,
+			    [&](int row, int column) -> GridClipboard::Cell {
+				    return { .value = song[row][column].value, .kind = 1 };
+			    },
+			    [&](int row, int column, GridClipboard::Cell cell) {
+				    song[row][column] = ChainId { cell.value };
+			    },
+			    [&](int row, int column) { song[row][column] = { }; });
 		auto &cell { song[m_cursor.row][m_cursor.column] };
 		if (m_selection.mode == SelectionMode::None
 		    && m_tap.update(ctx.input, m_cursor, cell.value == empty_value)) {
@@ -184,11 +421,14 @@ export struct SongScreen final : Screen {
 private:
 	Cursor m_cursor;
 	GridSelection m_selection;
+	CloneShortcut m_clone;
 	GridEditor m_editor;
 	EmptyCellTap m_tap;
 };
 
 export struct ChainScreen final : Screen {
+	void leave() noexcept override { m_clone = { }; }
+
 	using EnterArg = ChainId;
 
 	auto name() const -> CL::StringView override { return "Chain"; }
@@ -210,6 +450,7 @@ export struct ChainScreen final : Screen {
 		m_id = id;
 		m_cursor = { };
 		m_selection.mode = SelectionMode::None;
+		m_clone = { };
 	}
 
 	auto selected_phrase(AppData const &data) const -> CL::Option<PhraseId>
@@ -232,16 +473,18 @@ export struct ChainScreen final : Screen {
 			cell_value(row, column)
 			    = column == 0 ? empty_value : ChainStep { }.transpose;
 		};
-		m_selection.update(
-		    ctx, m_cursor, ProjectData::pattern_rows, 2,
-		    [&](int row, int column) -> GridClipboard::Cell {
-			    return { .value = cell_value(row, column),
-				    .kind = static_cast<u8>(2 + column) };
-		    },
-		    [&](int row, int column, GridClipboard::Cell cell) {
-			    cell_value(row, column) = cell.value;
-		    },
-		    clear_cell);
+		if (!m_clone.update(ctx, m_selection, chain[m_cursor.row].phrase.value,
+		        1, m_cursor.column == 0))
+			m_selection.update(
+			    ctx, m_cursor, ProjectData::pattern_rows, 2,
+			    [&](int row, int column) -> GridClipboard::Cell {
+				    return { .value = cell_value(row, column),
+					    .kind = static_cast<u8>(2 + column) };
+			    },
+			    [&](int row, int column, GridClipboard::Cell cell) {
+				    cell_value(row, column) = cell.value;
+			    },
+			    clear_cell);
 		auto &step { chain[m_cursor.row] };
 		if (m_selection.mode == SelectionMode::None && m_cursor.column == 0
 		    && m_tap.update(
@@ -291,11 +534,14 @@ private:
 	ChainId m_id;
 	Cursor m_cursor;
 	GridSelection m_selection;
+	CloneShortcut m_clone;
 	GridEditor m_editor;
 	EmptyCellTap m_tap;
 };
 
 export struct PhraseScreen final : Screen {
+	void leave() noexcept override { m_clone = { }; }
+
 	using EnterArg = PhraseId;
 
 	auto name() const -> CL::StringView override { return "Phrase"; }
@@ -321,6 +567,7 @@ export struct PhraseScreen final : Screen {
 		m_id = id;
 		m_cursor = { };
 		m_selection.mode = SelectionMode::None;
+		m_clone = { };
 	}
 
 	auto selected_instrument(AppData const &data) const
@@ -365,32 +612,34 @@ export struct PhraseScreen final : Screen {
 			auto &effect { step.effects[(column - 3) / 2] };
 			return (column - 3) % 2 == 0 ? effect.id : effect.parameter;
 		};
-		m_selection.update(
-		    ctx, m_cursor, ProjectData::pattern_rows, 9,
-		    [&](int row, int column) -> GridClipboard::Cell {
-			    return { .value = cell_value(row, column),
-				    .kind = static_cast<u8>(
-				        column < 3 ? 4 + column : 7 + (column - 3) % 2) };
-		    },
-		    [&](int row, int column, GridClipboard::Cell cell) {
-			    cell_value(row, column) = cell.value;
-		    },
-		    [&](int row, int column) {
-			    auto &step { phrase[row] };
-			    if (column == 0)
-				    step.note = empty_value;
-			    else if (column == 1)
-				    step.velocity = empty_value;
-			    else if (column == 2)
-				    step.instrument = { };
-			    else {
-				    auto &effect { step.effects[(column - 3) / 2] };
-				    if ((column - 3) % 2 == 0)
-					    effect = { };
-				    else
-					    effect.parameter = 0;
-			    }
-		    });
+		if (!m_clone.update(ctx, m_selection,
+		        phrase[m_cursor.row].instrument.value, 2, m_cursor.column == 2))
+			m_selection.update(
+			    ctx, m_cursor, ProjectData::pattern_rows, 9,
+			    [&](int row, int column) -> GridClipboard::Cell {
+				    return { .value = cell_value(row, column),
+					    .kind = static_cast<u8>(
+					        column < 3 ? 4 + column : 7 + (column - 3) % 2) };
+			    },
+			    [&](int row, int column, GridClipboard::Cell cell) {
+				    cell_value(row, column) = cell.value;
+			    },
+			    [&](int row, int column) {
+				    auto &step { phrase[row] };
+				    if (column == 0)
+					    step.note = empty_value;
+				    else if (column == 1)
+					    step.velocity = empty_value;
+				    else if (column == 2)
+					    step.instrument = { };
+				    else {
+					    auto &effect { step.effects[(column - 3) / 2] };
+					    if ((column - 3) % 2 == 0)
+						    effect = { };
+					    else
+						    effect.parameter = 0;
+				    }
+			    });
 		auto &step { phrase[m_cursor.row] };
 		int const column { m_cursor.column };
 		int max_value { 254 };
@@ -530,6 +779,7 @@ private:
 	PhraseId m_id;
 	Cursor m_cursor;
 	GridSelection m_selection;
+	CloneShortcut m_clone;
 	GridEditor m_editor { .last = { 60, 0x7f, 0 } };
 };
 

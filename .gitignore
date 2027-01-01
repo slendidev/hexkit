@@ -5,3 +5,5 @@ result
 .direnv
 .clangd
 __pycache__/
+*.prj
+*.wav
