@@ -44,22 +44,24 @@
           cmake
           ninja
         ];
+        desktopPackages = with pkgs; [
+          llvmPackages_22.clang-tools
+          lldb
+          cppcheck
+          sdl3
+        ] ++ buildInputs ++ nativeBuildInputs
+          ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ valgrind-light ];
+        mkClangShell = pkgs.mkShell.override { stdenv = pkgs.llvmPackages_22.libcxxStdenv; };
       in
       {
-        devShells.default = pkgs.mkShell.override { stdenv = pkgs.llvmPackages_22.libcxxStdenv; } ({
+        devShells.desktop = mkClangShell {
+          packages = desktopPackages;
+        };
+        devShells.default = mkClangShell ({
           packages =
-            with pkgs;
-            [
-              llvmPackages_22.clang-tools
-              lldb
-              cppcheck
-              sdl3
-            ]
-            ++ buildInputs
-            ++ nativeBuildInputs
-            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ valgrind-light ]
+            desktopPackages
             ++ pkgs.lib.optionals androidSupported [
-              android.androidsdk jdk17 gradle git android-tools findutils
+              android.androidsdk pkgs.jdk17 pkgs.gradle pkgs.git pkgs.android-tools pkgs.findutils
             ];
         } // pkgs.lib.optionalAttrs androidSupported {
           ANDROID_HOME = androidSdk;

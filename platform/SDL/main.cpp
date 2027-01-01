@@ -8,7 +8,7 @@ import HexKit.SDL;
 #ifdef __ANDROID__
 extern "C" __attribute__((visibility("default"))) int SDL_main(int, char **)
 #else
-int main()
+int main(int, char **)
 #endif
 {
 	HexKit::run_sdl();

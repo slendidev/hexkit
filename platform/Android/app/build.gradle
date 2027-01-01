@@ -1,0 +1,32 @@
+plugins { id 'com.android.application' version '8.10.1' }
+android {
+    namespace 'org.hexkit'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.hexkit'
+        minSdk 30
+        targetSdk 35
+        versionCode = (System.getenv('HEXKIT_VERSION_CODE') ?: '1').toInteger()
+        versionName = System.getenv('HEXKIT_VERSION_NAME') ?: '0.0.1'
+        ndk { abiFilters.add(System.getenv('HEXKIT_ABI') ?: 'arm64-v8a') }
+    }
+    signingConfigs {
+        release {
+            if (System.getenv('HEXKIT_KEYSTORE')) {
+                storeFile file(System.getenv('HEXKIT_KEYSTORE'))
+                storePassword System.getenv('HEXKIT_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('HEXKIT_KEY_ALIAS')
+                keyPassword System.getenv('HEXKIT_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+        }
+    }
+    sourceSets.main {
+        java.srcDir "${System.getenv('SDL3_SOURCE_DIR')}/android-project/app/src/main/java"
+        jniLibs.srcDir System.getenv('HEXKIT_JNI_DIR') ?: 'src/main/jniLibs'
+    }
+}

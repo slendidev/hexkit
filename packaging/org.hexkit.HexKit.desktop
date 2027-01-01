@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HexKit
+Comment=Music tracker and instrument editor
+Exec=hexkit
+Icon=hexkit
+Categories=AudioVideo;Audio;Music;
+Terminal=false

@@ -1,0 +1,206 @@
+name: Build and release
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 2
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            python3 scripts/version.py "$GITHUB_REF_NAME" --check-sequence
+          else
+            echo 'version=0.0.1' >> "$GITHUB_OUTPUT"
+          fi
+
+  macos:
+    needs: version
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: cachix/install-nix-action@v31
+      - name: Build
+        run: |
+          nix develop .#desktop --command cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release
+          nix develop .#desktop --command cmake --build build-ci --target hexkit
+      - name: Package application
+        run: |
+          python3 scripts/package_macos.py build-ci/platform/SDL/hexkit "$RUNNER_TEMP/HexKit.app" '${{ needs.version.outputs.version }}'
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/HexKit.app" "HexKit-${{ needs.version.outputs.version }}-macOS-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: HexKit-*.zip
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-clang-tools-extra
+            mingw-w64-clang-x86_64-binutils
+            mingw-w64-clang-x86_64-llvm-tools
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-sdl3
+            mingw-w64-clang-x86_64-python
+            zip
+      - name: Build
+        run: |
+          cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build-ci --target hexkit
+      - name: Package application
+        run: |
+          python scripts/package_windows.py "$(cygpath -w "$PWD/build-ci/platform/SDL/hexkit.exe")" "$(cygpath -w /clang64/bin)" "$(cygpath -w "$RUNNER_TEMP/HexKit")"
+          cd "$RUNNER_TEMP"
+          zip -r "$GITHUB_WORKSPACE/HexKit-${{ needs.version.outputs.version }}-Windows-x86_64.zip" HexKit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: HexKit-*.zip
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL
+          ref: release-3.4.20
+          path: vendor/SDL
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build tools and SDL dependencies
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh -O "$RUNNER_TEMP/llvm.sh"
+          chmod +x "$RUNNER_TEMP/llvm.sh"
+          sudo "$RUNNER_TEMP/llvm.sh" 22
+          sudo apt-get update
+          sudo apt-get install -y clang-tools-22 libc++-22-dev libc++abi-22-dev ninja-build libasound2-dev libpulse-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl1-mesa-dev libudev-dev
+          python3 -m pip install 'cmake==4.5.2'
+      - name: Build SDL and HexKit
+        run: |
+          cmake -S vendor/SDL -B build-sdl -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl" -DCMAKE_C_COMPILER=clang-22 -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_X11=OFF -DSDL_WAYLAND=ON
+          cmake --build build-sdl
+          cmake --install build-sdl
+          cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl" -DCMAKE_C_COMPILER=clang-22 -DCMAKE_CXX_COMPILER=clang++-22 -DCMAKE_CXX_COMPILER_CLANG_SCAN_DEPS=/usr/bin/clang-scan-deps-22 -DCMAKE_CXX_STDLIB_MODULES_JSON=/usr/lib/llvm-22/lib/libc++.modules.json -DCMAKE_TRY_COMPILE_PLATFORM_VARIABLES=CMAKE_CXX_STDLIB_MODULES_JSON -DCMAKE_CXX_FLAGS=-stdlib=libc++
+          cmake --build build-ci --target hexkit
+      - name: Package AppImage
+        run: |
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage -O "$RUNNER_TEMP/linuxdeploy"
+          chmod +x "$RUNNER_TEMP/linuxdeploy"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          export OUTPUT="HexKit-${{ needs.version.outputs.version }}-Linux-x86_64.AppImage"
+          "$RUNNER_TEMP/linuxdeploy" --appdir AppDir --executable build-ci/platform/SDL/hexkit --desktop-file packaging/org.hexkit.HexKit.desktop --icon-file assets/hexkit.svg --output appimage
+          test -f "$OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: HexKit-*.AppImage
+          if-no-files-found: error
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: cachix/install-nix-action@v31
+      - name: Prepare release signing key
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hexkit-release.jks"
+          chmod 600 "$RUNNER_TEMP/hexkit-release.jks"
+      - name: Build signed release APK
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          HEXKIT_VERSION_NAME: ${{ needs.version.outputs.version }}
+          HEXKIT_KEYSTORE: ${{ runner.temp }}/hexkit-release.jks
+          HEXKIT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          HEXKIT_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          HEXKIT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          nix develop --command bash scripts/build_android.sh release '${{ matrix.abi }}'
+          nix develop --command apksigner verify --verbose --print-certs platform/Android/app/build/outputs/apk/release/app-release.apk
+          cp platform/Android/app/build/outputs/apk/release/app-release.apk "HexKit-${{ needs.version.outputs.version }}-Android-${{ matrix.abi }}.apk"
+      - name: Build debug APK
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          nix develop --command bash scripts/build_android.sh debug '${{ matrix.abi }}'
+          cp platform/Android/app/build/outputs/apk/debug/app-debug.apk "HexKit-debug-Android-${{ matrix.abi }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.abi }}
+          path: HexKit-*.apk
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [version, macos, windows, linux, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Create checksums and draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd release
+          sha256sum HexKit-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes --title "HexKit ${{ needs.version.outputs.version }}" ./*

@@ -1,5 +1,7 @@
-[Bb]uild*
+/Build*/
+/build*/
 result
 .cache
 .direnv
 .clangd
+__pycache__/
