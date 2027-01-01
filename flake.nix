@@ -50,7 +50,8 @@
           cppcheck
           sdl3
         ] ++ buildInputs ++ nativeBuildInputs
-          ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ valgrind-light ];
+          ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ valgrind-light ]
+          ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ create-dmg ];
         mkClangShell = pkgs.mkShell.override { stdenv = pkgs.llvmPackages_22.libcxxStdenv; };
       in
       {
