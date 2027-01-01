@@ -55,7 +55,8 @@ struct PresetPicker {
 			bool const prism { data.instrument_types[type].name.view()
 				== "PrismSynth" };
 			marker.push(CL::PathView(prism ? ".factory-v1"
-			    : matrix ? ".factory-v5" : ".factory-v3"));
+			        : matrix               ? ".factory-v5"
+			                               : ".factory-v3"));
 			CL::Path v4 { m_directory };
 			v4.push(CL::PathView(".factory-v4"));
 			auto const modern_seeded { CL::fs::exists(v4.view()) };
@@ -203,7 +204,8 @@ private:
 	// Sample-backed instruments require a user-selected source file.
 	static auto has_factory_presets(CL::StringView type) -> bool
 	{
-		return type == "MatrixFM" || type == "WaveSynth" || type == "PrismSynth";
+		return type == "MatrixFM" || type == "WaveSynth"
+		    || type == "PrismSynth";
 	}
 
 	struct PrismPreset {
@@ -648,9 +650,10 @@ private:
 		auto &instrument { project->instruments[0] };
 		instrument.type = type;
 		bool success { true };
-		usize const first { upgrade || !old_seeded || type_name == "PrismSynth" ? 0u
-			    : type_name == "MatrixFM"          ? 10u
-			                                       : 12u };
+		usize const first { upgrade || !old_seeded || type_name == "PrismSynth"
+			    ? 0u
+			    : type_name == "MatrixFM" ? 10u
+			                              : 12u };
 		for (usize i { first }; i < names.size(); ++i) {
 			instrument.parameters.reset(data.instrument_types[type].parameters);
 			instrument.mods = { };

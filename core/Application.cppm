@@ -71,10 +71,6 @@ struct Application {
 	{
 		register_config();
 		register_screens();
-
-		if (!ProjectIO::load(m_data.project, m_data.instrument_types,
-		        CL::Span<char const>(DEMO_DATA, sizeof(DEMO_DATA)), { }))
-			CL::panic("Failed to load the embedded demo project");
 	}
 
 	Application(Application const &) = delete;
@@ -92,6 +88,11 @@ struct Application {
 
 		m_data.user_data_directory = m_backend->user_data_directory();
 		m_config.load(m_data.user_data_directory);
+
+		if (!m_config.get_bool("core/start_empty_project").unwrap()
+		    && !ProjectIO::load(m_data.project, m_data.instrument_types,
+		        CL::Span<char const>(DEMO_DATA, sizeof(DEMO_DATA)), { }))
+			CL::panic("Failed to load the embedded demo project");
 		m_data.file_manager_directory = m_backend->file_manager_directory();
 		Font font(CL::StringView(FONT_DATA, sizeof(FONT_DATA)));
 		auto const started_ns = CL::time::monotonic_now().unwrap().nanoseconds;
@@ -218,6 +219,8 @@ private:
 		m_config.register_bool(
 		    InterfaceConfig::page_animations, "Page animations", true);
 		m_config.register_bool("core/note_preview", "Note preview", true);
+		m_config.register_bool(
+		    "core/start_empty_project", "Start with empty project", false);
 		m_config.register_byte(InterfaceConfig::interaction_volume,
 		    "Interaction sounds", 75, 0, 100);
 		m_config.register_byte(
@@ -578,7 +581,8 @@ private:
 
 		float const interaction_gain {
 			output_gain
-			    * m_config.get_byte(InterfaceConfig::interaction_volume).unwrap()
+			    * m_config.get_byte(InterfaceConfig::interaction_volume)
+			        .unwrap()
 			    * 0.03f,
 		};
 
