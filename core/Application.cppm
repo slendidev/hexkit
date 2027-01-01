@@ -464,6 +464,9 @@ private:
 		if (m_picker.active())
 			return;
 
+		if (CL::fs::read_dir(m_picker.directory()).is_ok())
+			m_data.file_manager_directory = CL::Path(m_picker.directory());
+
 		m_audio.stop_preview();
 		auto const action { m_data.project_action };
 		m_data.project_action = Action::None;
@@ -479,6 +482,9 @@ private:
 			return;
 
 		CL::Path path { m_picker.selected_path() };
+		if ((action == Action::Save || action == Action::Render)
+		    && CL::fs::read_dir(path.view()).is_ok())
+			m_data.file_manager_directory = CL::Path(path.view());
 		if (action == Action::Save) {
 			m_save_directory = CL::move(path);
 			save_project(false);
@@ -554,6 +560,10 @@ private:
 		}
 		if (m_data.file_picker_requested) {
 			m_data.file_picker_requested = false;
+			if (CL::fs::read_dir(m_data.file_picker_initial_directory.view())
+			        .is_err())
+				m_data.file_picker_initial_directory
+				    = m_backend->file_manager_directory();
 			m_picker.open(m_data.file_picker_title.view(),
 			    m_data.file_picker_extension.view(),
 			    m_data.file_picker_initial_directory.view(),

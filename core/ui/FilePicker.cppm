@@ -39,6 +39,8 @@ public:
 
 	auto accepted() const -> bool { return m_accepted; }
 
+	auto directory() const -> CL::PathView { return m_directory.view(); }
+
 	auto selected_path() const -> CL::PathView
 	{
 		return m_selected_path.view();
