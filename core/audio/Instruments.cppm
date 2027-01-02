@@ -10,13 +10,14 @@ export import :SF2Synth;
 
 export namespace HexKit {
 
-inline void register_builtin_instruments(InstrumentRegistry &registry)
+inline auto register_builtin_instruments(InstrumentRegistry &registry) -> usize
 {
 	registry.register_type<WaveSynth>();
 	registry.register_type<Sampler>();
 	registry.register_type<SF2Synth>();
-	registry.register_type<MatrixFM>();
+	auto const matrix { registry.register_type<MatrixFM>() };
 	registry.register_type<PrismSynth>();
+	return matrix;
 }
 
 } // namespace HexKit

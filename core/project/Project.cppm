@@ -203,16 +203,12 @@ auto transfer(IO &io, ProjectData &data, CL::PathView directory,
 
 		u8 count { static_cast<u8>(instrument.parameters.size()) };
 		io.byte(count);
-		// Early MatrixFM projects had no per-operator envelopes. New fields
-		// retain their defaults when loading that exact earlier layout.
-		bool const early_matrix { io.reading
-			&& (count == 94 || count == 124
-			    || count == MatrixFMVoice::quality_index)
-			&& (*registry)[type].name.view() == "MatrixFM" };
-		if (count != instrument.parameters.size() && !early_matrix)
-			return false;
-		if (early_matrix)
-			instrument.parameters.set(MatrixFMVoice::quality_index, 0);
+		if (count != instrument.parameters.size()) {
+			auto const migrate { (*registry)[type].load_legacy_parameters };
+			if (!io.reading || !migrate
+			    || !migrate(count, instrument.parameters))
+				return false;
+		}
 
 		for (usize i { }; i < count; ++i) {
 			u8 value { instrument.parameters.get(i) };
@@ -269,12 +265,8 @@ auto transfer(IO &io, ProjectData &data, CL::PathView directory,
 				return false;
 
 			instrument.sample_path = absolute.unwrap();
-			bool const sf2 { (*registry)[instrument.type].name.view()
-				== "SF2Synth" };
-			if (!(sf2 ? load_soundfont(
-			                instrument.sample_path.view(), instrument.sample)
-			          : load_wav(
-			                instrument.sample_path.view(), instrument.sample)))
+			if (!(*registry)[instrument.type].load_sample(
+			        instrument.sample_path.view(), instrument.sample))
 				return false;
 		}
 	}

@@ -29,6 +29,14 @@ inline ParameterDefinition const wave[] {
 }
 
 struct WaveSynth {
+	static void configure_type(InstrumentType &type)
+	{
+		type.presets = { .names = &wave_preset_names,
+			.configure = &configure_wave_preset,
+			.marker = ".factory-v3",
+			.old_count = 12 };
+	}
+
 	static auto create_voice() -> CL::Box<InstrumentVoice>
 	{
 		return CL::Box<WaveSynthVoice>();

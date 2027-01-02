@@ -543,20 +543,23 @@ private:
 			m_data.note_preview = { };
 		}
 
-		m_screens.draw_title(
-		    m_renderer, font, { 16, 16 }, ctx.palette.foreground);
-		m_screens.draw_minimap(m_renderer, font, { 312, 32 }, ctx.palette.muted,
-		    ctx.palette.accent);
-		if (!m_data.sidebar_hidden) {
-			m_screens.draw_keyboard(m_renderer, font, m_data, { 314, 48 },
-			    ctx.palette.foreground, ctx.palette.muted,
-			    ctx.palette.background, ctx.palette.accent, m_meter_left,
-			    m_meter_right);
-			m_renderer.draw_string(ctx.palette.foreground, font,
-			    CL::format("T:{}",
-			        m_data.project.project_config.get_byte("tempo").unwrap())
-			        .view(),
-			    { 312, 56 });
+		if (!m_data.screen_chrome_hidden) {
+			m_screens.draw_title(
+			    m_renderer, font, { 16, 16 }, ctx.palette.foreground);
+			m_screens.draw_minimap(m_renderer, font, { 312, 32 },
+			    ctx.palette.muted, ctx.palette.accent);
+			if (!m_data.sidebar_hidden) {
+				m_screens.draw_keyboard(m_renderer, font, m_data, { 314, 48 },
+				    ctx.palette.foreground, ctx.palette.muted,
+				    ctx.palette.background, ctx.palette.accent, m_meter_left,
+				    m_meter_right);
+				m_renderer.draw_string(ctx.palette.foreground, font,
+				    CL::format("T:{}",
+				        m_data.project.project_config.get_byte("tempo")
+				            .unwrap())
+				        .view(),
+				    { 312, 56 });
+			}
 		}
 		if (m_data.file_picker_requested) {
 			m_data.file_picker_requested = false;

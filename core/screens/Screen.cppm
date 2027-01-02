@@ -143,6 +143,7 @@ struct Screen {
 	virtual ~Screen() = default;
 
 	virtual void leave() noexcept { }
+	virtual auto modal_active() const -> bool { return false; }
 
 	virtual void tick(ScreenContext &) { }
 

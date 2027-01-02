@@ -83,6 +83,26 @@ inline ParameterDefinition const matrixfm[] {
 }
 
 struct MatrixFM {
+	static void configure_type(InstrumentType &type)
+	{
+		type.hide_sidebar = true;
+		type.paged_editor = true;
+		type.parameter_effects = true;
+		type.presets = { .names = &matrix_preset_names,
+			.configure = &configure_matrix_preset,
+			.marker = ".factory-v5",
+			.old_count = 10,
+			.upgrade_expanded = true };
+		type.load_legacy_parameters
+		    = [](usize count, ParameterStore &parameters) {
+			      if (count != 94 && count != 124
+			          && count != MatrixFMVoice::quality_index)
+				      return false;
+			      parameters.set(MatrixFMVoice::quality_index, 0);
+			      return true;
+		      };
+	}
+
 	static auto create_voice() -> CL::Box<InstrumentVoice>
 	{
 		return CL::Box<MatrixFMVoice>();

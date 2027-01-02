@@ -329,6 +329,88 @@ auto id_value(auto id) -> CL::Option<u8>
 	                               : CL::Option<u8> { id.value };
 }
 
+struct EffectInfo {
+	u8 id;
+	CL::StringView short_name, name, description, parameter;
+	bool phrase, table;
+};
+
+inline constexpr EffectInfo effect_info[] {
+	{ effect_volume, "VOL", "Volume", "Sets the current voice's volume.",
+	    "00-7F: volume", true, true },
+	{ effect_hop, "HOP", "Hop",
+	    "Stops the track or jumps within a table FX column.",
+	    "Phrase: FF stops, table: low nibble = row", true, true },
+	{ effect_tho, "THO", "Table hop",
+	    "Jumps the entire instrument table to another row.",
+	    "Low nibble: target row (0-F)", false, true },
+	{ effect_slide, "SLD", "Note slide",
+	    "Glides to a new note on the same instrument without retriggering.",
+	    "Ticks to target note (00 = 6)", true, false },
+	{ effect_pitch_up, "PUP", "Pitch up",
+	    "Raises the current pitch smoothly over one row.",
+	    "00-FF: semitones up", true, false },
+	{ effect_pitch_down, "PDN", "Pitch down",
+	    "Lowers the current pitch smoothly over one row.",
+	    "00-FF: semitones down", true, false },
+	{ effect_legato, "LEG", "Legato",
+	    "Changes pitch on the same instrument without retriggering the voice.",
+	    "No parameter", true, false },
+	{ effect_vibrato, "VIB", "Vibrato",
+	    "Oscillates the pitch around the current note.",
+	    "XY: X cycles/row, Y depth in eighths of a semitone", true, false },
+	{ effect_probability, "PRB", "Probability",
+	    "Randomly skips the note on this row.", "00-FF: 0-100% trigger chance",
+	    true, false },
+	{ effect_ratchet, "RAT", "Ratchet",
+	    "Retriggers the note multiple times within a row.",
+	    "01-FF: triggers per row (00 = 1)", true, false },
+};
+
+inline auto effect_status(
+    Effect const &fx, Instrument const &instrument, bool table) -> CL::String
+{
+	int const v { fx.parameter };
+	switch (fx.id) {
+	case effect_volume:
+		return CL::format("Volume: {}%", CL::Math::min(v, 127) * 100 / 127);
+	case effect_hop:
+		if (table)
+			return CL::format("FX jump: row {:X}", v & 15);
+		return v == 255 ? CL::String { "Stop track" }
+		                : CL::String { "HOP: unused value" };
+	case effect_tho:
+		return CL::format("Table jump: row {:X}", v & 15);
+	case effect_slide:
+		return CL::format("Slide: {} ticks", v ? v : ticks_per_row);
+	case effect_pitch_up:
+		return CL::format("Pitch up: {} semitones", v);
+	case effect_pitch_down:
+		return CL::format("Pitch down: {} semitones", v);
+	case effect_legato:
+		return CL::String { "Legato: no parameter" };
+	case effect_vibrato:
+		return CL::format(
+		    "Vibrato: {} cycles/row, {}/8 semitones", v >> 4, v & 15);
+	case effect_probability:
+		return CL::format(
+		    "Trigger chance: {}%", v == 255 ? 100 : v * 100 / 256);
+	case effect_ratchet:
+		return CL::format("Ratchet: {} triggers/row", CL::Math::max(1, v));
+	default:
+		break;
+	}
+	if (fx.id >= effect_parameter_base && fx.id < effect_parameter_limit) {
+		usize const index { usize(fx.id - effect_parameter_base) };
+		if (index < instrument.parameters.size()) {
+			auto const &def { instrument.parameters.definition(index) };
+			return CL::format("{}: {}", def.name,
+			    def.format(CL::Math::clamp(fx.parameter, def.min, def.max)));
+		}
+	}
+	return CL::String { "Select effect" };
+}
+
 struct GridCell {
 	ScreenContext &ctx;
 	smath::Vec2 pos;
@@ -383,18 +465,181 @@ struct GridCell {
 	{
 		if (effect.id == empty_value)
 			text("---", true);
-		else if (effect.id == effect_volume)
-			text("VOL");
-		else if (effect.id == effect_hop)
-			text("HOP");
-		else if (effect.id == effect_tho)
-			text("THO");
-		else
+		else {
+			for (auto const &info : effect_info)
+				if (info.id == effect.id) {
+					text(info.short_name);
+					return;
+				}
 			byte(effect.id);
+		}
 	}
 
 private:
 	static constexpr char hex_digits[] { "0123456789ABCDEF" };
+};
+
+struct EffectPicker {
+	bool active { }, armed { }, wait_release { }, pending { };
+	int selected { }, count { }, scroll { };
+	static constexpr int columns { 8 }, visible_rows { 12 };
+	u8 ids[256] { };
+
+	auto update(ScreenContext &ctx, Effect &effect, GridEditor &editor,
+	    int column, Instrument const &instrument, bool table) -> bool
+	{
+		auto const &input { ctx.input };
+		if (wait_release) {
+			if (!input.held(&InputState::enter)
+			    && !input.held(&InputState::alt))
+				wait_release = false;
+
+			return false;
+		}
+
+		if (!active) {
+			if (GridEditor::reset_pressed(input)
+			    && !input.held(&InputState::mod)) {
+				effect = { };
+				pending = false;
+				return false;
+			}
+
+			if (input.pressed(&InputState::enter)
+			    && !input.held(&InputState::mod)
+			    && !input.held(&InputState::alt)) {
+				pending = true;
+			}
+
+			if (input.released(&InputState::enter)) {
+				if (pending && effect.id == empty_value)
+					effect.id = editor.last[column];
+
+				pending = false;
+			}
+
+			if (!pending || !input.held(&InputState::enter)
+			    || input.held(&InputState::mod) || input.held(&InputState::alt)
+			    || !input.pressed(&InputState::up)) {
+				return false;
+			}
+
+			pending = false;
+			count = 0;
+
+			for (auto const &info : effect_info)
+				if (table ? info.table : info.phrase)
+					ids[count++] = info.id;
+
+			auto const type { ctx.data.instrument_types[instrument.type] };
+
+			if (type.parameter_effects) {
+				for (usize i { }; i < instrument.parameters.size()
+				    && i < effect_parameter_limit - effect_parameter_base;
+				    ++i) {
+					ids[count++] = static_cast<u8>(effect_parameter_base + i);
+				}
+			}
+
+			selected = scroll = 0;
+			for (int i { }; i < count; ++i)
+				if (ids[i] == effect.id)
+					selected = i;
+			active = true;
+			armed = false;
+			editor.editing = false;
+		} else {
+			if (!input.held(&InputState::enter))
+				armed = true;
+
+			if (input.pressed(&InputState::alt)
+			    || (armed && input.pressed(&InputState::enter))) {
+				if (!input.pressed(&InputState::alt)) {
+					effect.id = ids[selected];
+					editor.last[column] = effect.id;
+				}
+				active = false;
+				wait_release = true;
+				return false;
+			}
+
+			if (armed) {
+				int const previous { selected };
+
+				if (input.repeated(&InputState::left) && selected % columns > 0)
+					--selected;
+				if (input.repeated(&InputState::right)
+				    && selected % columns < columns - 1 && selected + 1 < count)
+					++selected;
+				if (input.repeated(&InputState::up) && selected >= columns)
+					selected -= columns;
+				if (input.repeated(&InputState::down)
+				    && selected + columns < count)
+					selected += columns;
+
+				if (selected != previous)
+					input.mark_navigation_moved();
+			}
+		}
+
+		ctx.data.screen_chrome_hidden = true;
+		draw_text(ctx, "Select effect", { 16, 16 }, ctx.palette.foreground);
+
+		int const row { selected / columns };
+		if (row < scroll)
+			scroll = row;
+		if (row >= scroll + visible_rows)
+			scroll = row - visible_rows + 1;
+
+		int const first { scroll * columns };
+		for (int i { first }; i < count && i < first + columns * visible_rows;
+		    ++i) {
+			auto const id { ids[i] };
+			CL::StringView label;
+
+			for (auto const &info : effect_info)
+				if (info.id == id)
+					label = info.short_name;
+
+			if (id >= effect_parameter_base)
+				label = instrument.parameters
+				            .definition(id - effect_parameter_base)
+				            .short_name.view();
+
+			GridCell {
+				ctx,
+				{ 16.f + float(i % columns) * 40.f,
+				    44.f + float(i / columns - scroll) * 12.f },
+				i == selected,
+			}
+			    .text(label);
+		}
+
+		auto const id { ids[selected] };
+		auto details = [&](CL::StringView name, CL::StringView description,
+		                   CL::StringView parameter) {
+			constexpr int width { SCREEN_W - 32 };
+			float y { 192.f };
+			y += ctx.renderer.draw_wrapped_string(
+			         ctx.palette.foreground, ctx.font, name, { 16.f, y }, width)
+			    + 4.f;
+			y += ctx.renderer.draw_wrapped_string(ctx.palette.foreground,
+			         ctx.font, description, { 16.f, y }, width)
+			    + 4.f;
+			ctx.renderer.draw_wrapped_string(
+			    ctx.palette.muted, ctx.font, parameter, { 16.f, y }, width);
+		};
+		for (auto const &info : effect_info)
+			if (info.id == id)
+				details(info.name, info.description, info.parameter);
+		if (id >= effect_parameter_base) {
+			auto const &def { instrument.parameters.definition(
+				id - effect_parameter_base) };
+			details(def.name, "Sets this instrument parameter during playback.",
+			    CL::format("Range: {:02X}-{:02X}", def.min, def.max).view());
+		}
+		return true;
+	}
 };
 
 template<unsigned N>

@@ -203,6 +203,11 @@ struct InstrumentVoice {
 	virtual auto trigger(ParameterStore const &, SampleData const &sample,
 	    MidiNote note, u32 rate) -> bool = 0;
 	virtual void set_note(ParameterStore const &, MidiNote, u32) = 0;
+	virtual void set_pitch(ParameterStore const &p, double pitch, u32 rate)
+	{
+		if (auto note { MidiNote::from_int(int(pitch + .5)) }; note)
+			set_note(p, *note, rate);
+	}
 	// Returns true when the voice will render its own release tail.
 	virtual auto release() -> bool { return false; }
 	virtual void set_parameter_modulation(ParameterModulations const &) { }
@@ -249,12 +254,42 @@ struct InstrumentImport {
 	    CL::PathView, unsigned, ParameterStore &, CL::FixedString<12> &) { };
 };
 
+struct Instrument;
+
+struct FactoryPresets {
+	CL::Span<CL::StringView const> (*names)() { };
+	void (*configure)(Instrument &, usize) { };
+	CL::StringView marker;
+	usize old_count { };
+	bool upgrade_expanded { };
+};
+
+auto matrix_preset_names() -> CL::Span<CL::StringView const>;
+auto wave_preset_names() -> CL::Span<CL::StringView const>;
+auto prism_preset_names() -> CL::Span<CL::StringView const>;
+void configure_matrix_preset(Instrument &, usize);
+void configure_wave_preset(Instrument &, usize);
+void configure_prism_preset(Instrument &, usize);
+
+enum class SampleFormat { Wav, SoundFont };
+
 struct InstrumentType {
 	CL::FixedString<12> name;
 	CL::Span<ParameterDefinition const> parameters;
 	void (*edit)(InstrumentEditor &);
 	CL::Box<InstrumentVoice> (*create_voice)();
 	InstrumentImport importer { };
+
+	bool hide_sidebar { };
+	bool paged_editor { };
+	bool parameter_effects { };
+	bool soundfont_programs { };
+	SampleFormat sample_format { SampleFormat::Wav };
+	bool (*load_sample)(CL::PathView, SampleData &) { &load_wav };
+	CL::StringView sample_title { "Select WAV" };
+	CL::StringView sample_extension { ".wav" };
+	bool (*load_legacy_parameters)(usize, ParameterStore &) { };
+	FactoryPresets presets { };
 };
 
 class InstrumentRegistry {
@@ -274,9 +309,14 @@ public:
 		{ T::create_voice() } -> CL::SameAs<CL::Box<InstrumentVoice>>;
 	} auto register_type() -> usize
 	{
-		return register_type(
-		    { T::name(), T::parameters(), &T::edit, &T::create_voice });
+		InstrumentType type { T::name(), T::parameters(), &T::edit,
+			&T::create_voice };
+		if constexpr (requires { T::configure_type(type); })
+			T::configure_type(type);
+		return register_type(type);
 	}
+
+	auto operator[](usize index) -> InstrumentType & { return m_types[index]; }
 
 	void set_importer(usize index, InstrumentImport importer)
 	{

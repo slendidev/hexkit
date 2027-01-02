@@ -159,7 +159,13 @@ struct SF2SynthVoice final : InstrumentVoice {
 		return tsf_channel_note_on(font, 0, note.value(), 1.f) != 0;
 	}
 
-	void set_note(ParameterStore const &, MidiNote note, u32 rate) override
+	void set_note(
+	    ParameterStore const &parameters, MidiNote note, u32 rate) override
+	{
+		set_pitch(parameters, note.value(), rate);
+	}
+
+	void set_pitch(ParameterStore const &, double pitch, u32 rate) override
 	{
 		if (m_current) {
 			auto *font { m_current->font };
@@ -168,8 +174,7 @@ struct SF2SynthVoice final : InstrumentVoice {
 				m_rate = rate;
 			}
 
-			tsf_channel_set_tuning(
-			    font, 0, int(note.value()) - int(m_note.value()));
+			tsf_channel_set_tuning(font, 0, pitch - int(m_note.value()));
 		}
 	}
 

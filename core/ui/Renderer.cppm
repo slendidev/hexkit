@@ -238,6 +238,66 @@ struct Renderer {
 		}
 	}
 
+	/// @brief Draw word-wrapped text and return its height in pixels.
+	/// Explicit newlines are preserved; overlong words are split at glyph
+	/// boundaries. Horizontal whitespace between words is collapsed to a single
+	/// space.
+	auto draw_wrapped_string(CL::Color<> const color, Font const &font,
+	    CL::StringView const str, smath::Vec2 const pos, int max_width) noexcept
+	    -> float
+	{
+		int const columns { CL::Math::min(max_width, SCREEN_W) / 8 };
+		if (columns <= 0 || str.is_empty())
+			return 0.f;
+
+		u32 word[SCREEN_W / 8] { };
+		int length { }, column { };
+		float y { pos.y() };
+		bool space { };
+
+		auto newline = [&] {
+			column = 0;
+			y += 8;
+			space = false;
+		};
+
+		auto flush = [&] {
+			if (!length)
+				return;
+
+			int const gap { space && column > 0 ? 1 : 0 };
+
+			if (column + gap + length > columns)
+				newline();
+			else
+				column += gap;
+
+			for (int i { }; i < length; ++i) {
+				draw_glyph(color, font, word[i], { pos.x() + column * 8.f, y });
+				++column;
+			}
+			length = 0;
+			space = false;
+		};
+
+		for (auto const &ch : str.iter()) {
+			if (*ch == U'\n') {
+				flush();
+				newline();
+			} else if (*ch == U' ' || *ch == U'\t') {
+				flush();
+				space = true;
+			} else {
+				if (length == columns)
+					flush();
+				word[length++] = *ch;
+			}
+		}
+
+		flush();
+		return y - pos.y() + 8.f;
+	}
+
 	/// @brief Measure the size of a string.
 	/// @param str The string to measure.
 	[[nodiscard]]

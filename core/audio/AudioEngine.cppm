@@ -24,6 +24,12 @@ class AudioEngine {
 		int song_row { }, section_start { }, chain_row { }, phrase_row { };
 		ChainId chain;
 		PhraseId phrase;
+		double slide_start { }, slide_target { }, slide_elapsed { };
+		int slide_ticks { };
+		double pitch { }, row_phase { };
+		u8 vibrato { }, ratchet { };
+		int ratchet_index { };
+		u32 random { 0x12345678 };
 	};
 
 	struct TableState {
@@ -310,9 +316,11 @@ public:
 				auto &voice { m_voices[track] };
 				auto const &channel { data.project.mixer[track] };
 				MixBus local;
-				if (voice.active())
+				if (voice.active()) {
+					if (m_playing)
+						advance_pitch(data, track, buffer.sample_rate, tempo);
 					render_voice(data, voice, buffer.sample_rate, tempo, local);
-				else
+				} else
 					for (int ch { }; ch < 2; ++ch) {
 						auto const side {
 							static_cast<AudioProcessing::AudioChannel>(ch)
@@ -535,7 +543,7 @@ public:
 	}
 
 private:
-	void process_phrase_note(AppData const &data, TrackState const &state,
+	void process_phrase_note(AppData const &data, TrackState &state,
 	    PhraseStep const &step, int track, u32 rate, bool &triggered)
 	{
 		if (step.instrument.value != empty_value)
@@ -543,6 +551,7 @@ private:
 
 		if (step.note == note_off) {
 			auto &voice { m_voices[track] };
+			state.slide_ticks = 0;
 			release_voice(data, voice);
 			return;
 		}
@@ -567,6 +576,25 @@ private:
 		u8 const velocity {
 			static_cast<u8>(step.velocity == empty_value ? 127 : step.velocity),
 		};
+		auto &voice { m_voices[track] };
+		state.slide_ticks = 0;
+		for (auto const &fx : step.effects.iter()) {
+			if ((fx.id == effect_slide || fx.id == effect_legato)
+			    && voice.active() && !voice.releasing() && voice.processor()
+			    && voice.instrument == id && voice.note <= 127) {
+				m_tables[track].base_note = note;
+				if (step.velocity != empty_value)
+					voice.velocity = velocity;
+				if (fx.id == effect_legato) {
+					state.pitch = note;
+					set_voice_note(data, voice, note, rate);
+				} else
+					start_slide(state, state.pitch, note,
+					    fx.parameter ? fx.parameter : ticks_per_row);
+				return;
+			}
+		}
+		state.pitch = note;
 		trigger(data, m_voices[track], id, note, velocity, rate);
 		if (id != empty_value && m_voices[track].active()) {
 			auto &table { m_tables[track] };
@@ -594,6 +622,70 @@ private:
 			for (int column { 0 }; column < 3; ++column)
 				if (apply_table_fx(data, track, column, rate, 0))
 					break;
+		}
+	}
+
+	static void set_voice_note(
+	    AppData const &data, Voice &voice, int note, u32 rate)
+	{
+		if (!voice.active() || !voice.processor()
+		    || voice.instrument == empty_value)
+			return;
+		auto const midi { MidiNote::from_int(CL::Math::clamp(note, 0, 127)) };
+		voice.note = midi->value();
+		voice.processor()->set_note(
+		    data.project.instruments[voice.instrument].parameters, *midi, rate);
+	}
+
+	static void start_slide(TrackState &state, double from, int to, int ticks)
+	{
+		state.slide_start = from;
+		state.slide_target = CL::Math::clamp(to, 0, 127);
+		state.slide_ticks = ticks;
+		state.slide_elapsed = 0;
+	}
+
+	void advance_pitch(AppData const &data, int track, u32 rate, double tempo)
+	{
+		auto &state { m_tracks[track] };
+		auto &voice { m_voices[track] };
+		if (!state.active || voice.releasing() || !voice.processor())
+			return;
+
+		double const dt { tempo * ticks_per_beat / (60.0 * rate) };
+		state.row_phase += dt / ticks_per_row;
+		if (state.ratchet > 1 && state.row_phase < 1.0) {
+			int const index { int(state.row_phase * state.ratchet) };
+			if (index > state.ratchet_index) {
+				state.ratchet_index = index;
+				trigger(data, voice, voice.instrument, int(state.pitch + .5),
+				    voice.velocity, rate);
+			}
+		}
+
+		bool const sliding { state.slide_ticks != 0 };
+		if (sliding) {
+			state.slide_elapsed += dt;
+			double const fraction {
+				CL::Math::min(1.0, state.slide_elapsed / state.slide_ticks),
+			};
+			state.pitch = state.slide_start
+			    + (state.slide_target - state.slide_start) * fraction;
+			if (fraction >= 1.0)
+				state.slide_ticks = 0;
+		}
+
+		if (sliding || state.vibrato) {
+			double const offset {
+				(state.vibrato & 15) / 8.0
+				    * CL::Math::sin(state.row_phase * (state.vibrato >> 4)
+				        * 6.283185307179586),
+			};
+			voice.note = static_cast<u8>(
+			    CL::Math::clamp(state.pitch + .5, 0.0, 127.0));
+			voice.processor()->set_pitch(
+			    data.project.instruments[voice.instrument].parameters,
+			    CL::Math::clamp(state.pitch + offset, 0.0, 127.0), rate);
 		}
 	}
 
@@ -833,10 +925,50 @@ private:
 					continue;
 				}
 
-				process_phrase_note(
-				    data, state, step, track, rate, triggered[track]);
-				for (auto const &effect : step.effects.iter())
-					apply_parameter_effect(m_voices[track], effect);
+				state.row_phase = 0;
+				state.ratchet_index = 0;
+				if (state.vibrato && m_voices[track].active()
+				    && m_voices[track].processor())
+					m_voices[track].processor()->set_pitch(
+					    data.project.instruments[m_voices[track].instrument]
+					        .parameters,
+					    state.pitch, rate);
+				state.vibrato = state.ratchet = 0;
+				bool play_note { true };
+				for (auto const &fx : step.effects.iter()) {
+					if (fx.id == effect_probability && step.note <= 127) {
+						state.random = state.random * 1664525u + 1013904223u;
+						play_note &= fx.parameter == 255
+						    || (state.random >> 24) < fx.parameter;
+					}
+					if (fx.id == effect_vibrato)
+						state.vibrato = fx.parameter;
+					if (fx.id == effect_ratchet)
+						state.ratchet = fx.parameter;
+				}
+				if (play_note)
+					process_phrase_note(
+					    data, state, step, track, rate, triggered[track]);
+				if (!play_note || step.note > 127)
+					state.ratchet = 0;
+				for (auto const &effect : step.effects.iter()) {
+					auto &voice { m_voices[track] };
+					if (effect.id == effect_volume)
+						voice.velocity
+						    = CL::Math::min<u8>(effect.parameter, 127);
+					else if ((effect.id == effect_pitch_up
+					             || effect.id == effect_pitch_down)
+					    && voice.active() && !voice.releasing()
+					    && voice.note <= 127) {
+						int delta { effect.parameter };
+						if (effect.id == effect_pitch_down)
+							delta = -delta;
+						start_slide(state, state.pitch,
+						    int(state.pitch + .5) + delta, ticks_per_row);
+						m_tables[track].base_note = state.slide_target;
+					} else
+						apply_parameter_effect(voice, effect);
+				}
 
 				advance_track(data, state, track);
 			}
@@ -951,6 +1083,8 @@ private:
 			};
 			auto const midi_note { MidiNote::from_int(note) };
 			voice.note = midi_note->value();
+			if (!m_tracks[track].slide_ticks)
+				m_tracks[track].pitch = note;
 			voice.processor()->set_note(
 			    instrument.parameters, *midi_note, rate);
 		}

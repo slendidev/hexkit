@@ -46,6 +46,13 @@ private:
 inline constexpr u8 effect_volume { 0x00 };
 inline constexpr u8 effect_hop { 0x01 };
 inline constexpr u8 effect_tho { 0x02 };
+inline constexpr u8 effect_slide { 0x03 };
+inline constexpr u8 effect_pitch_up { 0x04 };
+inline constexpr u8 effect_pitch_down { 0x05 };
+inline constexpr u8 effect_legato { 0x06 };
+inline constexpr u8 effect_vibrato { 0x07 };
+inline constexpr u8 effect_probability { 0x08 };
+inline constexpr u8 effect_ratchet { 0x09 };
 // 0x10 through 0x8b address MatrixFM's serialized byte parameters.
 inline constexpr u8 effect_parameter_base { 0x10 };
 inline constexpr u8 effect_parameter_limit { effect_parameter_base
@@ -253,18 +260,15 @@ struct AppData {
 	static auto make_registry() -> InstrumentRegistry
 	{
 		InstrumentRegistry registry;
-		register_builtin_instruments(registry);
-		for (usize i { }; i < registry.size(); ++i) {
-			if (registry[i].name.view() == MatrixFM::name().view())
-				registry.set_importer(i,
-				    InstrumentImport {
-				        .title = "Import DX7 SysEx",
-				        .extension = ".syx",
-				        .description = "DX7",
-				        .max_index = 31,
-				        .load = load_dx7,
-				    });
-		}
+		auto const matrix { register_builtin_instruments(registry) };
+		registry.set_importer(matrix,
+		    InstrumentImport {
+		        .title = "Import DX7 SysEx",
+		        .extension = ".syx",
+		        .description = "DX7",
+		        .max_index = 31,
+		        .load = load_dx7,
+		    });
 
 		return registry;
 	}
@@ -273,6 +277,7 @@ struct AppData {
 	ProjectData project;
 	bool playing { };
 	bool sidebar_hidden { };
+	bool screen_chrome_hidden { };
 	CL::Path user_data_directory;
 	CL::Path file_manager_directory { "." };
 	bool preset_picker_requested { };

@@ -48,15 +48,10 @@ struct PresetPicker {
 			m_error = "Could not open preset directory";
 			return;
 		}
-		if (has_factory_presets(data.instrument_types[type].name.view())) {
+		if (has_factory_presets(data.instrument_types[type])) {
 			CL::Path marker { m_directory };
-			bool const matrix { data.instrument_types[type].name.view()
-				== "MatrixFM" };
-			bool const prism { data.instrument_types[type].name.view()
-				== "PrismSynth" };
-			marker.push(CL::PathView(prism ? ".factory-v1"
-			        : matrix               ? ".factory-v5"
-			                               : ".factory-v3"));
+			auto const &presets { data.instrument_types[type].presets };
+			marker.push(CL::PathView(presets.marker));
 			CL::Path v4 { m_directory };
 			v4.push(CL::PathView(".factory-v4"));
 			auto const modern_seeded { CL::fs::exists(v4.view()) };
@@ -72,7 +67,8 @@ struct PresetPicker {
 				m_error = "Could not inspect preset directory";
 			} else if (!*seeded
 			    && seed(data, type, *old_seeded,
-			        matrix && (*expanded || *modern_seeded))) {
+			        presets.upgrade_expanded
+			            && (*expanded || *modern_seeded))) {
 				auto file { CL::fs::File::create(marker.view()) };
 				if (file.is_err() || file->close().is_err())
 					m_error = "Could not record factory preset state";
@@ -201,11 +197,17 @@ struct PresetPicker {
 	}
 
 private:
+	friend auto matrix_preset_names() -> CL::Span<CL::StringView const>;
+	friend auto wave_preset_names() -> CL::Span<CL::StringView const>;
+	friend auto prism_preset_names() -> CL::Span<CL::StringView const>;
+	friend void configure_matrix_preset(Instrument &, usize);
+	friend void configure_wave_preset(Instrument &, usize);
+	friend void configure_prism_preset(Instrument &, usize);
+
 	// Sample-backed instruments require a user-selected source file.
-	static auto has_factory_presets(CL::StringView type) -> bool
+	static auto has_factory_presets(InstrumentType const &type) -> bool
 	{
-		return type == "MatrixFM" || type == "WaveSynth"
-		    || type == "PrismSynth";
+		return type.presets.names && type.presets.configure;
 	}
 
 	struct PrismPreset {
@@ -247,8 +249,7 @@ private:
 		{ 12, 120, 65, 155, 220, 145, 0, 85, 100, 0, 65 },
 	};
 
-	static auto preset_names(CL::StringView type)
-	    -> CL::Span<CL::StringView const>
+	static auto matrix_names() -> CL::Span<CL::StringView const>
 	{
 		static constexpr CL::StringView matrix[] { "Electric Key", "FM Bass",
 			"Steel Bell", "Warm Pad", "Reed Organ", "Marimba", "Brass",
@@ -261,6 +262,12 @@ private:
 			"Soft Lead", "Alien Lead", "Wood Block", "FM Kalimba", "Gamelan",
 			"Tubular Bell", "Tiny Bell", "Gong", "FM Rim", "FM Hat",
 			"FM Cymbal", "FM Zap", "Space Bell", "Ghost Keys" };
+		return CL::Span<CL::StringView const>(
+		    matrix, sizeof(matrix) / sizeof(matrix[0]));
+	}
+
+	static auto wave_names() -> CL::Span<CL::StringView const>
+	{
 		static constexpr CL::StringView wave[] { "Round Bass", "Acid Bass",
 			"Pulse Lead", "Soft Pad", "Glass Keys", "Chip Pluck", "Warm Organ",
 			"Wah Clav", "Noise Hat", "Slow Sweep", "Soft Flute", "Retro Lead",
@@ -273,6 +280,12 @@ private:
 			"Reed Pipe", "Synth Brass", "Wood Pluck", "Wire Pluck",
 			"Harp Pluck", "Chip Arp", "Noise Snare", "Closed Hat", "Open Hat",
 			"Noise Clap", "Wind FX", "Laser FX", "Radio FX", "Ocean FX" };
+		return CL::Span<CL::StringView const>(
+		    wave, sizeof(wave) / sizeof(wave[0]));
+	}
+
+	static auto prism_names() -> CL::Span<CL::StringView const>
+	{
 		static constexpr CL::StringView prism[] {
 			"Acid Circuit",
 			"Phase Lead",
@@ -309,16 +322,8 @@ private:
 		};
 		static_assert(sizeof(prism) / sizeof(prism[0])
 		    == sizeof(prism_presets) / sizeof(prism_presets[0]));
-		if (type == "PrismSynth")
-			return CL::Span<CL::StringView const>(
-			    prism, sizeof(prism) / sizeof(prism[0]));
-		if (type == "MatrixFM")
-			return CL::Span<CL::StringView const>(
-			    matrix, sizeof(matrix) / sizeof(matrix[0]));
-		if (type == "WaveSynth")
-			return CL::Span<CL::StringView const>(
-			    wave, sizeof(wave) / sizeof(wave[0]));
-		return { };
+		return CL::Span<CL::StringView const>(
+		    prism, sizeof(prism) / sizeof(prism[0]));
 	}
 
 	static void set_envelope(
@@ -642,18 +647,19 @@ private:
 
 	auto seed(AppData &data, usize type, bool old_seeded, bool upgrade) -> bool
 	{
-		auto const type_name { data.instrument_types[type].name.view() };
-		auto const names { preset_names(type_name) };
+		auto const type_name { data.instrument_types[type] };
+		auto const names { type_name.presets.names
+			    ? type_name.presets.names()
+			    : CL::Span<CL::StringView const> { } };
 		if (!has_factory_presets(type_name) || names.size() == 0)
 			return true;
 		CL::Box<ProjectData> project { data.instrument_types };
 		auto &instrument { project->instruments[0] };
 		instrument.type = type;
 		bool success { true };
-		usize const first { upgrade || !old_seeded || type_name == "PrismSynth"
-			    ? 0u
-			    : type_name == "MatrixFM" ? 10u
-			                              : 12u };
+		usize const first {
+			upgrade || !old_seeded ? 0u : type_name.presets.old_count
+		};
 		for (usize i { first }; i < names.size(); ++i) {
 			instrument.parameters.reset(data.instrument_types[type].parameters);
 			instrument.mods = { };
@@ -662,12 +668,7 @@ private:
 			// project filenames.
 			auto const filename { CL::format("F2{:02X}", i) };
 			project->project_name = CL::FixedString<12>(filename.view());
-			if (type_name == "MatrixFM")
-				configure_matrix(instrument, i);
-			else if (type_name == "WaveSynth")
-				configure_wave(instrument, i);
-			else if (type_name == "PrismSynth")
-				configure_prism(instrument, i);
+			type_name.presets.configure(instrument, i);
 			if (upgrade) {
 				auto const path { ProjectIO::target_path(
 					*project, m_directory) };
@@ -694,10 +695,11 @@ private:
 	{
 		m_entries.clear();
 		auto const &instrument { data.project.instruments[m_id.value] };
-		auto const type_name {
-			data.instrument_types[instrument.type].name.view()
+		auto const type_name { data.instrument_types[instrument.type] };
+		auto const names {
+			type_name.presets.names ? type_name.presets.names()
+			                        : CL::Span<CL::StringView const> { },
 		};
-		auto const names { preset_names(type_name) };
 		auto directory { CL::fs::read_dir(m_directory.view()) };
 		if (directory.is_ok()) {
 			while (auto next { directory->next() }) {
@@ -726,7 +728,7 @@ private:
 				}
 			}
 		}
-		if (type_name == "SF2Synth") {
+		if (type_name.soundfont_programs) {
 			if (!instrument.sample.soundfont.get()) {
 				if (m_error.is_empty())
 					m_error = "Load an SF2 file or a saved preset";
@@ -845,5 +847,32 @@ private:
 	bool m_active { }, m_alt_pending { }, m_preview_held { },
 	    m_preview_changed { };
 };
+
+auto matrix_preset_names() -> CL::Span<CL::StringView const>
+{
+	return PresetPicker::matrix_names();
+}
+void configure_matrix_preset(Instrument &instrument, usize index)
+{
+	PresetPicker::configure_matrix(instrument, index);
+}
+
+auto wave_preset_names() -> CL::Span<CL::StringView const>
+{
+	return PresetPicker::wave_names();
+}
+void configure_wave_preset(Instrument &instrument, usize index)
+{
+	PresetPicker::configure_wave(instrument, index);
+}
+
+auto prism_preset_names() -> CL::Span<CL::StringView const>
+{
+	return PresetPicker::prism_names();
+}
+void configure_prism_preset(Instrument &instrument, usize index)
+{
+	PresetPicker::configure_prism(instrument, index);
+}
 
 } // namespace HexKit

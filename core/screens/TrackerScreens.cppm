@@ -196,7 +196,7 @@ auto clone_reference(AppData &data, u8 &reference, int kind, int depth) -> bool
 {
 	if (reference == empty_value)
 		return false;
-	
+
 	CloneSlots slots { data };
 	auto &p { data.project };
 
@@ -540,7 +540,15 @@ private:
 };
 
 export struct PhraseScreen final : Screen {
-	void leave() noexcept override { m_clone = { }; }
+	void leave() noexcept override
+	{
+		m_clone = { };
+		m_fx_picker = { };
+	}
+	auto modal_active() const -> bool override
+	{
+		return m_fx_picker.active || m_fx_picker.wait_release;
+	}
 
 	using EnterArg = PhraseId;
 
@@ -601,6 +609,16 @@ export struct PhraseScreen final : Screen {
 	void tick(ScreenContext &ctx) override
 	{
 		auto &phrase { ctx.data.project.phrases[m_id.value] };
+		if (m_cursor.column >= 3 && (m_cursor.column - 3) % 2 == 0
+		    && m_selection.mode == SelectionMode::None) {
+			auto &effect {
+				phrase[m_cursor.row].effects[(m_cursor.column - 3) / 2]
+			};
+			auto id { selected_instrument(ctx.data) };
+			if (m_fx_picker.update(ctx, effect, m_editor, m_cursor.column,
+			        ctx.data.project.instruments[id ? id->value : 0], false))
+				return;
+		}
 		auto cell_value = [&](int row, int column) -> u8 & {
 			auto &step { phrase[row] };
 			if (column == 0)
@@ -666,7 +684,8 @@ export struct PhraseScreen final : Screen {
 					    = (column - 3) % 2 == 0 ? effect.id : effect.parameter;
 			}
 
-			if (m_selection.mode == SelectionMode::None)
+			if (m_selection.mode == SelectionMode::None
+			    && (column < 3 || (column - 3) % 2 != 0))
 				m_editor.update(
 				    ctx.input, column, current,
 				    [&](u8 value) {
@@ -730,6 +749,13 @@ export struct PhraseScreen final : Screen {
 				    max_value, column == 0 ? 12 : 0, column == 0 ? 12 : 16);
 		}
 
+		if (m_cursor.column >= 3 && m_selection.mode == SelectionMode::None) {
+			auto id { selected_instrument(ctx.data) };
+			ctx.data.status_hint = effect_status(
+			    phrase[m_cursor.row].effects[(m_cursor.column - 3) / 2],
+			    ctx.data.project.instruments[id ? id->value : 0], false);
+		}
+
 		draw_grid(
 		    ctx, m_cursor, phrase_columns, ProjectData::pattern_rows,
 		    [&](int row, int column, GridCell cell) {
@@ -780,6 +806,7 @@ private:
 	Cursor m_cursor;
 	GridSelection m_selection;
 	CloneShortcut m_clone;
+	EffectPicker m_fx_picker;
 	GridEditor m_editor { .last = { 60, 0x7f, 0 } };
 };
 

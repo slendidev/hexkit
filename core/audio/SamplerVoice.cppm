@@ -50,10 +50,14 @@ public:
 
 	void set_note(ParameterStore const &p, MidiNote note, u32 rate) override
 	{
+		set_pitch(p, note.value(), rate);
+	}
+
+	void set_pitch(ParameterStore const &p, double pitch, u32 rate) override
+	{
 		int const detune { p.get(2) };
 		double const semitones {
-			(p.get(0) ? int(note.value()) - int(m_trigger_note.value())
-			          : int(note.value()) - 60)
+			(p.get(0) ? pitch - int(m_trigger_note.value()) : pitch - 60)
 			    + (detune - 128) / 16.0,
 		};
 		m_step = (double(m_sample->sample_rate) / rate)

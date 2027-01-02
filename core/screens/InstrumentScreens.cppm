@@ -49,8 +49,7 @@ export struct InstrumentScreen final : Screen {
 	{
 		auto &instrument { ctx.data.project.instruments[m_id.value] };
 		ctx.data.sidebar_hidden
-		    = ctx.data.instrument_types[instrument.type].name.view()
-		    == "MatrixFM";
+		    = ctx.data.instrument_types[instrument.type].hide_sidebar;
 		auto const &importer {
 			ctx.data.instrument_types[instrument.type].importer
 		};
@@ -77,14 +76,8 @@ export struct InstrumentScreen final : Screen {
 						    "{} import failed", importer.description);
 				} else {
 					SampleData sample;
-					bool const sf2 {
-						ctx.data.instrument_types[instrument.type].name.view()
-						== "SF2Synth"
-					};
-					if (sf2 ? load_soundfont(
-					              ctx.data.file_picker_path.view(), sample)
-					        : load_wav(
-					              ctx.data.file_picker_path.view(), sample)) {
+					if (ctx.data.instrument_types[instrument.type].load_sample(
+					        ctx.data.file_picker_path.view(), sample)) {
 						instrument.sample_path = ctx.data.file_picker_path;
 						sample.generation = instrument.sample.generation + 1;
 						instrument.sample = CL::move(sample);
@@ -114,11 +107,11 @@ export struct InstrumentScreen final : Screen {
 				return;
 			}
 		}
-		bool const matrix_fm {
-			ctx.data.instrument_types[instrument.type].name.view() == "MatrixFM"
+		bool const paged_editor {
+			ctx.data.instrument_types[instrument.type].paged_editor
 		};
 		bool page_switched { };
-		if (matrix_fm && input.held(&InputState::mod)
+		if (paged_editor && input.held(&InputState::mod)
 		    && input.held(&InputState::enter)
 		    && (input.pressed(&InputState::left)
 		        || input.pressed(&InputState::right))) {
@@ -554,13 +547,11 @@ export struct InstrumentScreen final : Screen {
 			};
 			type = (type + types) % types;
 			if (static_cast<usize>(type) != instrument.type) {
-				bool const was_sf2 {
-					ctx.data.instrument_types[instrument.type].name.view()
-					== "SF2Synth"
+				auto const previous_format {
+					ctx.data.instrument_types[instrument.type].sample_format
 				};
-				bool const is_sf2 { ctx.data.instrument_types[type].name.view()
-					== "SF2Synth" };
-				if (was_sf2 != is_sf2) {
+				if (previous_format
+				    != ctx.data.instrument_types[type].sample_format) {
 					instrument.sample_path = CL::Path();
 					SampleData empty;
 					empty.generation = instrument.sample.generation + 1;
@@ -568,7 +559,7 @@ export struct InstrumentScreen final : Screen {
 				}
 				instrument.type = type;
 				ctx.data.sidebar_hidden
-				    = ctx.data.instrument_types[type].name.view() == "MatrixFM";
+				    = ctx.data.instrument_types[type].hide_sidebar;
 				m_parameter_scroll = 0;
 				instrument.parameters.reset(
 				    ctx.data.instrument_types[type].parameters);
@@ -590,12 +581,10 @@ export struct InstrumentScreen final : Screen {
 		} else {
 			if (m_row == 4 && layout.file && input.pressed(&InputState::enter)
 			    && !input.held(&InputState::mod)) {
-				bool const sf2 {
-					ctx.data.instrument_types[instrument.type].name.view()
-					== "SF2Synth"
-				};
-				ctx.data.file_picker_title = sf2 ? "Select SF2" : "Select WAV";
-				ctx.data.file_picker_extension = sf2 ? ".sf2" : ".wav";
+				auto const &type { ctx.data.instrument_types[instrument.type] };
+				ctx.data.file_picker_title = CL::String(type.sample_title);
+				ctx.data.file_picker_extension
+				    = CL::String(type.sample_extension);
 				ctx.data.file_picker_initial_directory
 				    = ctx.data.file_manager_directory;
 				ctx.data.file_picker_requested = true;
@@ -723,8 +712,8 @@ export struct InstrumentScreen final : Screen {
 				auto name { def.name };
 				auto program_name { CL::String() };
 				if (i == 0
-				    && ctx.data.instrument_types[instrument.type].name.view()
-				        == "SF2Synth"
+				    && ctx.data.instrument_types[instrument.type]
+				        .soundfont_programs
 				    && value < instrument.sample.soundfont_program_names.size())
 					program_name = CL::String(
 					    instrument.sample.soundfont_program_names[value]
@@ -843,6 +832,11 @@ private:
 
 export struct TableScreen final : Screen {
 	using EnterArg = InstrumentId;
+	void leave() noexcept override { m_fx_picker = { }; }
+	auto modal_active() const -> bool override
+	{
+		return m_fx_picker.active || m_fx_picker.wait_release;
+	}
 	auto name() const -> CL::StringView override { return "Table"; }
 
 	auto shorthand() const -> char override { return 'T'; }
@@ -866,6 +860,12 @@ export struct TableScreen final : Screen {
 	{
 		auto &instrument { ctx.data.project.instruments[m_id.value] };
 		auto &table { instrument.table };
+		if (m_cursor.row < ProjectData::pattern_rows && m_cursor.column >= 2
+		    && !(m_cursor.column & 1) && m_selection.mode == SelectionMode::None
+		    && m_fx_picker.update(ctx,
+		        table[m_cursor.row].effects[(m_cursor.column - 2) / 2],
+		        m_editor, m_cursor.column, instrument, true))
+			return;
 		int const previous_column { m_cursor.column };
 		auto clear_cell = [&](int row, int column) {
 			if (row == ProjectData::pattern_rows) {
@@ -949,32 +949,6 @@ export struct TableScreen final : Screen {
 		} else {
 			auto &step { table[m_cursor.row] };
 			int const column { m_cursor.column };
-			if (column >= 2) {
-				auto const &effect { step.effects[(column - 2) / 2] };
-				if (effect.id == effect_hop) {
-					ctx.data.status_hint
-					    = CL::format("HOP: FX column jumps to row {:X}",
-					        effect.parameter & 15);
-				} else if (effect.id == effect_tho) {
-					ctx.data.status_hint
-					    = CL::format("THO: all columns jump to row {:X}",
-					        effect.parameter & 15);
-				} else if (effect.id == effect_volume) {
-					ctx.data.status_hint = "VOL: set voice volume";
-				} else if (effect.id >= effect_parameter_base
-				    && effect.id < effect_parameter_limit) {
-					usize const parameter { usize(
-						effect.id - effect_parameter_base) };
-					if (parameter < instrument.parameters.size())
-						ctx.data.status_hint = CL::format("Set {}",
-						    instrument.parameters.definition(parameter).name);
-					else
-						ctx.data.status_hint = "Parameter unavailable";
-				} else {
-					ctx.data.status_hint
-					    = "FX codes: 00 VOL, 01 HOP, 02 THO, 10-CE parameters";
-				}
-			}
 
 			int max_value { 255 };
 			if (column == 1)
@@ -997,7 +971,8 @@ export struct TableScreen final : Screen {
 					    = (column - 2) % 2 == 0 ? effect.id : effect.parameter;
 			}
 
-			if (m_selection.mode == SelectionMode::None)
+			if (m_selection.mode == SelectionMode::None
+			    && (column < 2 || column % 2 != 0))
 				m_editor.update(
 				    ctx.input, column, current,
 				    [&](u8 value) {
@@ -1020,6 +995,9 @@ export struct TableScreen final : Screen {
 						    clear_cell(m_cursor.row, column);
 				    },
 				    max_value);
+			if (column >= 2 && m_selection.mode == SelectionMode::None)
+				ctx.data.status_hint = effect_status(
+				    step.effects[(column - 2) / 2], instrument, true);
 		}
 
 		draw_grid(
@@ -1075,6 +1053,7 @@ private:
 	InstrumentId m_id;
 	Cursor m_cursor;
 	GridSelection m_selection;
+	EffectPicker m_fx_picker;
 	GridEditor m_editor { .last = { 0, 0x7f } };
 };
 
@@ -1095,11 +1074,9 @@ export struct InstrumentModsScreen final : Screen {
 	{
 		auto &instrument { ctx.data.project.instruments[m_id.value] };
 		auto &mods { instrument.mods };
-		auto const type_name {
-			ctx.data.instrument_types[instrument.type].name.view()
-		};
+		auto const type_name { ctx.data.instrument_types[instrument.type] };
 		bool const parameter_mods {
-			type_name == "MatrixFM" || type_name == "PrismSynth",
+			type_name.parameter_effects,
 		};
 		u8 const target_limit {
 			parameter_mods

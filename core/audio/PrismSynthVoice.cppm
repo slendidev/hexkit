@@ -46,15 +46,23 @@ struct PrismSynthVoice final : InstrumentVoice {
 			return false;
 		clear_controls();
 		m_note = note;
+		m_pitch = note.value();
 		m_released = false;
 		m_gain = 1.f;
 		m_dsp.trigger();
 		return true;
 	}
 
-	void set_note(ParameterStore const &, MidiNote note, u32) override
+	void set_note(
+	    ParameterStore const &parameters, MidiNote note, u32 rate) override
 	{
 		m_note = note;
+		set_pitch(parameters, note.value(), rate);
+	}
+
+	void set_pitch(ParameterStore const &, double pitch, u32) override
+	{
+		m_pitch = pitch;
 	}
 
 	auto release() -> bool override
@@ -110,7 +118,7 @@ struct PrismSynthVoice final : InstrumentVoice {
 
 		PrismSynthDSP::Controls c;
 		c.engine = int(value(Engine) + .5f);
-		c.note = float(m_note.value());
+		c.note = float(m_pitch);
 		c.harmonics = unit(Harmonics);
 		c.timbre = unit(Timbre);
 		c.morph = unit(Morph);
@@ -158,6 +166,7 @@ private:
 
 	PrismSynthDSP m_dsp;
 	MidiNote m_note { };
+	double m_pitch { };
 	ParameterModulations m_mods { };
 	u8 m_automation[Count] { };
 	bool m_automation_set[Count] { };

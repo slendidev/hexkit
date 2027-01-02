@@ -22,6 +22,15 @@ inline ParameterDefinition const sf2[] {
 }
 
 struct SF2Synth {
+	static void configure_type(InstrumentType &type)
+	{
+		type.load_sample = &load_soundfont;
+		type.sample_format = SampleFormat::SoundFont;
+		type.sample_title = "Select SF2";
+		type.sample_extension = ".sf2";
+		type.soundfont_programs = true;
+	}
+
 	static auto create_voice() -> CL::Box<InstrumentVoice>
 	{
 		return CL::Box<SF2SynthVoice>();

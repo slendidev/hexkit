@@ -75,10 +75,13 @@ public:
 	auto update(ScreenContext &ctx) -> bool
 	{
 		ctx.data.sidebar_hidden = false;
+		ctx.data.screen_chrome_hidden = false;
 		if (!m_navigation.active().screen())
 			return false;
 
 		auto &screen { *m_navigation.active().screen() };
+		if (screen.modal_active())
+			return true;
 		if (ctx.input.pressed(&InputState::enter)
 		    && !ctx.input.held(&InputState::mod)
 		    && !ctx.input.held(&InputState::alt)) {

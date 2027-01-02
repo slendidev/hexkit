@@ -43,6 +43,14 @@ static_assert(
 } // namespace InstrumentParameters
 
 struct PrismSynth {
+	static void configure_type(InstrumentType &type)
+	{
+		type.parameter_effects = true;
+		type.presets = { .names = &prism_preset_names,
+			.configure = &configure_prism_preset,
+			.marker = ".factory-v1" };
+	}
+
 	static auto name() -> CL::FixedString<12> { return "PrismSynth"; }
 
 	static auto create_voice() -> CL::Box<InstrumentVoice>

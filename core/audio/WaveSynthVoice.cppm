@@ -17,19 +17,25 @@ public:
 		return true;
 	}
 
-	void set_note(ParameterStore const &, MidiNote note, u32 rate) override
+	void set_note(
+	    ParameterStore const &parameters, MidiNote note, u32 rate) override
 	{
 		m_note = note;
+		set_pitch(parameters, note.value(), rate);
+	}
+
+	void set_pitch(ParameterStore const &, double pitch, u32 rate) override
+	{
+		m_pitch = pitch;
 		m_rate = rate;
-		m_step = 440.0 * CL::Math::pow(2.0, (int(note.value()) - 69) / 12.0)
-		    / rate;
+		m_step = 440.0 * CL::Math::pow(2.0, (pitch - 69) / 12.0) / rate;
 	}
 
 	auto render(ParameterStore const &p, u32 rate, InstrumentFrame &out)
 	    -> bool override
 	{
 		if (rate != m_rate)
-			set_note(p, m_note, rate);
+			set_pitch(p, m_pitch, rate);
 
 		int const size { (int(p.get(1)) + 1) * 4 };
 		int const shape { p.get(0) };
@@ -95,6 +101,7 @@ public:
 
 private:
 	MidiNote m_note { };
+	double m_pitch { };
 	u32 m_rate { }, m_noise { 0xace1u };
 	double m_phase { }, m_step { };
 	int m_size { }, m_shape { -1 }, m_mult { }, m_warp { }, m_scan { },
