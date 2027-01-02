@@ -99,6 +99,7 @@ struct Application {
 		m_data.project.randomize_name(started_ns
 		    ^ static_cast<u64>(CL::time::unix_seconds().unwrap_or(0)));
 		CursorAnimation cursor_animation { };
+		bool confirming_previous_frame { };
 		GridClipboard clipboard { };
 
 		while (true) {
@@ -143,7 +144,13 @@ struct Application {
 			m_renderer.clear(ctx.palette.background);
 			cursor_animation.drawn_this_frame = false;
 			m_data.status_hint = "";
-			if (m_confirm_overwrite || m_data.project_action == Action::New)
+			auto const confirming {
+				m_confirm_overwrite || m_data.project_action == Action::New,
+			};
+			if (confirming && !confirming_previous_frame)
+				cursor_animation.positioned = false;
+			confirming_previous_frame = confirming;
+			if (confirming)
 				confirm_project_action(ctx, now_ns);
 			else if (m_picker.active())
 				tick_picker(ctx);
@@ -413,34 +420,72 @@ private:
 		}
 	}
 
+	static auto is_render(Action action) -> bool
+	{
+		switch (action) {
+		case Action::Render:
+		case Action::RenderStems:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	static auto selects_directory(Action action) -> bool
+	{
+		return action == Action::Save || is_render(action);
+	}
+
 	void confirm_project_action(ScreenContext &ctx, u64 now_ns)
 	{
-		auto const &font { ctx.font };
-		if (m_data.project_action == Action::New) {
-			m_renderer.draw_string(ctx.palette.foreground, font,
-			    "Discard current project?", { 16, 40 });
-			if (m_input.pressed(&InputState::alt)) {
-				m_data.project_action = Action::None;
-				m_data.project_message = "New project cancelled";
-			} else if (m_input.pressed(&InputState::enter)) {
-				new_project(now_ns);
-				m_data.project_action = Action::None;
-				m_data.project_message = "New project created";
-			}
-		} else if (m_confirm_overwrite) {
-			m_renderer.draw_string(ctx.palette.foreground, font,
-			    "Overwrite existing project?", { 16, 40 });
-			auto const name { m_data.project.name_without_empty_cells() };
-			auto const filename { CL::format("{}.prj", name.view()) };
-			m_renderer.draw_string(
-			    ctx.palette.accent, font, filename.view(), { 16, 56 });
+		bool const is_new { m_data.project_action == Action::New };
+		bool const is_export { is_render(m_confirm_action) && !is_new };
+		auto const question { m_data.confirmation_question.view() };
 
-			if (m_input.pressed(&InputState::alt)) {
-				m_confirm_overwrite = false;
-				m_data.project_message = "Save cancelled";
-			} else if (m_input.pressed(&InputState::enter)) {
-				save_project(true);
-			}
+		m_renderer.draw_string(ctx.palette.foreground, ctx.font, question,
+		    { (SCREEN_W - m_renderer.measure_string(question).x()) / 2.f, 42 });
+
+		if (m_input.repeated(&InputState::left)
+		    || m_input.repeated(&InputState::right))
+			m_confirm_yes = !m_confirm_yes;
+
+		CL::StringView const labels[] { "No", "Yes" };
+		for (int i { }; i < 2; ++i) {
+			auto const size { m_renderer.measure_string(labels[i]) };
+			smath::Vec2 const pos {
+				float(SCREEN_W / 2.f) + (i ? 24.f : -48.f),
+				(SCREEN_H - size.y()) / 2.f,
+			};
+
+			m_renderer.draw_string(
+			    ctx.palette.foreground, ctx.font, labels[i], pos);
+
+			if (bool(i) == m_confirm_yes)
+				ctx.draw_cursor(pos, size);
+		}
+
+		bool const cancelled { m_input.pressed(&InputState::alt)
+			|| (m_input.pressed(&InputState::enter) && !m_confirm_yes) };
+		bool const accepted { m_input.pressed(&InputState::enter)
+			&& m_confirm_yes };
+		if (!cancelled && !accepted)
+			return;
+
+		m_confirm_yes = false;
+		if (is_new) {
+			if (accepted)
+				new_project(now_ns);
+			m_data.project_action = Action::None;
+			m_data.project_message
+			    = accepted ? "New project created" : "New project cancelled";
+		} else if (cancelled) {
+			m_confirm_overwrite = false;
+			m_data.project_message
+			    = is_export ? "Render cancelled" : "Save cancelled";
+		} else if (is_export) {
+			render_project(m_confirm_action, m_confirm_path, ctx, true);
+		} else {
+			save_project(true);
 		}
 	}
 
@@ -483,36 +528,73 @@ private:
 			return;
 
 		CL::Path path { m_picker.selected_path() };
-		if ((action == Action::Save || action == Action::Render)
-		    && CL::fs::read_dir(path.view()).is_ok())
+		if (selects_directory(action) && CL::fs::read_dir(path.view()).is_ok())
 			m_data.file_manager_directory = CL::Path(path.view());
 		if (action == Action::Save) {
 			m_save_directory = CL::move(path);
 			save_project(false);
 			return;
 		}
+		if (is_render(action)) {
+			auto target { AudioEngine::export_target(
+				m_data, path, action == Action::RenderStems) };
+			auto const exists { CL::fs::exists(target.view()) };
+			if (exists.is_err()) {
+				m_data.project_message = "Render failed (cannot check output)";
+				return;
+			}
+			if (*exists) {
+				m_confirm_overwrite = true;
+				m_data.confirmation_question = "Overwrite existing output?";
+				m_confirm_action = action;
+				m_confirm_path = CL::move(path);
+				return;
+			}
+			render_project(action, path, ctx, false);
+			return;
+		}
 
-		if (m_audio.playing())
-			m_audio.toggle(m_data, PlaybackRequest { });
-		if (action == Action::Render)
-			m_data.project_message
-			    = ProjectIO::is_valid_name(m_data.project.project_name.view())
-			        && AudioEngine::export_wav(m_data, path)
-			    ? "WAV rendered"
-			    : "Render failed (name, song or file)";
-		else if (action == Action::Load)
+		if (action == Action::Load) {
+			if (m_audio.playing())
+				m_audio.toggle(m_data, PlaybackRequest { });
 			m_data.project_message
 			    = ProjectIO::load(m_data.project, m_data.instrument_types, path)
 			    ? "Project loaded"
 			    : "Load failed (file or sample invalid)";
+		}
+	}
+
+	void render_project(
+	    Action action, CL::Path const &path, ScreenContext &ctx, bool overwrite)
+	{
+		m_confirm_overwrite = false;
+		if (m_audio.playing())
+			m_audio.toggle(m_data, PlaybackRequest { });
+		m_renderer.clear(ctx.palette.background);
+		CL::StringView const message { "Rendering..." };
+		auto const size { m_renderer.measure_string(message) };
+		m_renderer.draw_string(ctx.palette.foreground, ctx.font, message,
+		    { (SCREEN_W - size.x()) / 2.f, (SCREEN_H - size.y()) / 2.f });
+		m_backend->present(reinterpret_cast<u8 *>(m_renderer.swap(0).data()));
+		bool const ok { ProjectIO::is_valid_name(
+			                m_data.project.project_name.view())
+			&& (action == Action::Render
+			        ? AudioEngine::export_wav(m_data, path, -1, overwrite)
+			        : AudioEngine::export_stems(m_data, path, overwrite)) };
+		m_data.project_message = ok
+		    ? (action == Action::Render ? "WAV rendered" : "WAV stems rendered")
+		    : "Render failed (name, song or file)";
 	}
 
 	void save_project(bool overwrite)
 	{
+		m_confirm_action = Action::None;
 		auto const result {
 			ProjectIO::save(m_data.project, m_save_directory, overwrite),
 		};
 		m_confirm_overwrite = result == ProjectIO::SaveResult::Exists;
+		if (m_confirm_overwrite)
+			m_data.confirmation_question = "Overwrite existing project?";
 		if (!m_confirm_overwrite)
 			m_data.project_message = result == ProjectIO::SaveResult::Saved
 			    ? "Project saved"
@@ -571,8 +653,7 @@ private:
 			m_picker.open(m_data.file_picker_title.view(),
 			    m_data.file_picker_extension.view(),
 			    m_data.file_picker_initial_directory.view(),
-			    m_data.project_action == Action::Save
-			        || m_data.project_action == Action::Render);
+			    selects_directory(m_data.project_action));
 		}
 	}
 
@@ -666,6 +747,9 @@ private:
 	PresetPicker m_preset_picker;
 	bool m_confirm_overwrite { };
 	CL::Path m_save_directory;
+	Action m_confirm_action { Action::None };
+	CL::Path m_confirm_path;
+	bool m_confirm_yes { };
 	ConfigStore m_config;
 	InputManager m_input;
 	ScreenManager m_screens;

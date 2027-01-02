@@ -346,8 +346,9 @@ struct AppData {
 	CL::String file_picker_title { "Select file" };
 	CL::String file_picker_extension;
 	CL::Path file_picker_initial_directory { "." };
-	enum class ProjectAction { None, Save, Load, Render, New };
+	enum class ProjectAction { None, Save, Load, Render, RenderStems, New };
 	ProjectAction project_action { };
+	CL::String confirmation_question;
 	CL::String project_message;
 };
 }

@@ -217,7 +217,7 @@ export struct ProjectScreen final : Screen {
 	{
 		auto &data { ctx.data };
 		auto const &input { ctx.input };
-		cursor.update(input, 10, 1);
+		cursor.update(input, 11, 1);
 		auto tempo { data.project.project_config.get_value("tempo") };
 		if (data.text_keyboard_completed) {
 			if (data.text_keyboard_accepted)
@@ -279,8 +279,9 @@ export struct ProjectScreen final : Screen {
 		} else if (cursor.row == 6 && input.pressed(&InputState::enter)
 		    && !input.held(&InputState::mod)) {
 			data.project_action = AppData::ProjectAction::New;
+			data.confirmation_question = "Discard current project?";
 			data.project_message = "";
-		} else if (cursor.row >= 7 && cursor.row <= 9
+		} else if (cursor.row >= 7 && cursor.row <= 10
 		    && input.pressed(&InputState::enter)
 		    && !input.held(&InputState::mod)) {
 			data.file_picker_extension = ".prj";
@@ -291,8 +292,11 @@ export struct ProjectScreen final : Screen {
 				data.project_action = AppData::ProjectAction::Save;
 				data.file_picker_title = "Save project in";
 			} else {
-				data.project_action = AppData::ProjectAction::Render;
-				data.file_picker_title = "Render WAV in";
+				data.project_action = cursor.row == 9
+				    ? AppData::ProjectAction::Render
+				    : AppData::ProjectAction::RenderStems;
+				data.file_picker_title
+				    = cursor.row == 9 ? "Render WAV in" : "Render WAV stems in";
 				data.file_picker_extension = ".wav";
 			}
 
@@ -312,10 +316,12 @@ export struct ProjectScreen final : Screen {
 			"Load project",
 			"Save project",
 			"Render WAV",
+			"Render WAV stems",
 		};
-		constexpr float rows[] { 40, 52, 64, 76, 88, 100, 124, 136, 148, 160 };
+		constexpr float rows[] { 40, 52, 64, 76, 88, 100, 124, 136, 148, 160,
+			172 };
 
-		for (int i { 0 }; i < 10; ++i)
+		for (int i { 0 }; i < 11; ++i)
 			draw_text(ctx, labels[i], { 16, rows[i] },
 			    cursor.row == i ? ctx.palette.accent : ctx.palette.foreground);
 		for (int i { 0 }; i < 12; ++i) {

@@ -337,7 +337,9 @@ public:
 					    / (channel.pan < 128 ? 128.f : 127.f),
 				};
 				float const gain {
-					channel.mute || (solo && !channel.solo)
+					(m_stem_track >= 0
+					        ? track != m_stem_track
+					        : channel.mute || (solo && !channel.solo))
 					    ? 0.f
 					    : channel.volume / 255.f,
 				};
@@ -464,7 +466,19 @@ public:
 		return frames;
 	}
 
-	static auto export_wav(AppData &data, CL::Path const &directory) -> bool
+	static auto export_target(
+	    AppData const &data, CL::Path const &directory, bool stems) -> CL::Path
+	{
+		auto const name { data.project.name_without_empty_cells() };
+		auto const filename { stems ? CL::format("{}-stems", name.view())
+			                        : CL::format("{}.wav", name.view()) };
+		auto target { directory };
+		target.push(CL::PathView(filename.view()));
+		return target;
+	}
+
+	static auto export_wav(AppData &data, CL::Path const &directory,
+	    int stem_track = -1, bool overwrite = false) -> bool
 	{
 		int last { -1 };
 
@@ -475,13 +489,18 @@ public:
 		if (last < 0 || !data.project.project_config.get_byte("tempo").unwrap())
 			return false;
 
-		auto const name { data.project.name_without_empty_cells() };
-		auto const filename { CL::format("{}.wav", name.view()) };
-		CL::Path target { directory };
-		target.push(CL::PathView(filename.view()));
-		auto file {
-			CL::fs::OpenOptions { }.write().create_new().open(target.view()),
-		};
+		auto target { stem_track < 0 ? export_target(data, directory, false)
+			                         : CL::Path(directory) };
+		if (stem_track >= 0) {
+			auto const filename { CL::format(
+				"channel-{}.wav", stem_track + 1) };
+			target.push(CL::PathView(filename.view()));
+		}
+		auto file { overwrite
+			    ? CL::fs::OpenOptions { }.write().create().truncate().open(
+			          target.view())
+			    : CL::fs::OpenOptions { }.write().create_new().open(
+			          target.view()) };
 		if (file.is_err())
 			return false;
 
@@ -490,6 +509,7 @@ public:
 		bool ok { writer.good() };
 		CL::Box<AudioEngine> engine { data.instrument_types };
 		engine->m_offline = true;
+		engine->m_stem_track = stem_track;
 		engine->m_last_song_row = last;
 		auto const saved_heads { data.playheads };
 		bool const saved_playing { data.playing };
@@ -543,6 +563,20 @@ public:
 		if (!ok || !closed)
 			(void)CL::fs::remove(target.view());
 		return ok && closed;
+	}
+
+	static auto export_stems(AppData &data, CL::Path const &directory,
+	    bool overwrite = false) -> bool
+	{
+		auto const target { export_target(data, directory, true) };
+		if (CL::fs::make_dir(target.view()).is_err()
+		    && (!overwrite || CL::fs::read_dir(target.view()).is_err()))
+			return false;
+
+		for (int track { }; track < ProjectData::tracks; ++track)
+			if (!export_wav(data, target, track, overwrite))
+				return false;
+		return true;
 	}
 
 private:
@@ -1241,6 +1275,7 @@ private:
 	bool m_preview_active { }, m_preview_releasing { };
 	bool m_playing { };
 	bool m_offline { };
+	int m_stem_track { -1 };
 	int m_last_song_row { };
 	u64 m_tick { }, m_groove_row { };
 	unsigned m_groove_slot { };
