@@ -53,6 +53,7 @@ inline constexpr u8 effect_legato { 0x06 };
 inline constexpr u8 effect_vibrato { 0x07 };
 inline constexpr u8 effect_probability { 0x08 };
 inline constexpr u8 effect_ratchet { 0x09 };
+inline constexpr u8 effect_groove { 0x0a };
 // 0x10 through 0x8b address MatrixFM's serialized byte parameters.
 inline constexpr u8 effect_parameter_base { 0x10 };
 inline constexpr u8 effect_parameter_limit { effect_parameter_base
@@ -248,6 +249,48 @@ struct ProjectData {
 	CL::FixedString<12> project_name;
 	ConfigStore project_config;
 	i8 transpose { };
+	u8 scale_lock { }, scale_root { }, scale_type { };
+
+	static constexpr CL::StringView scale_names[] {
+		"Major",
+		"Natural minor",
+		"Harmonic minor",
+		"Melodic minor",
+		"Dorian",
+		"Phrygian",
+		"Lydian",
+		"Mixolydian",
+		"Locrian",
+		"Major pentatonic",
+		"Minor pentatonic",
+		"Blues",
+	};
+
+	static constexpr int scale_count { 12 };
+
+	bool scale_contains(int note) const
+	{
+		constexpr unsigned masks[] { 0xab5, 0x5ad, 0x9ad, 0xaad, 0x6ad, 0x5ab,
+			0xad5, 0x6b5, 0x56b, 0x295, 0x4a9, 0x4e9 };
+		return !scale_lock
+		    || (masks[scale_type] & (1u << ((note + 12 - scale_root) % 12)));
+	}
+
+	static constexpr int groove_count { 16 }, groove_steps { 16 };
+
+	struct Groove {
+		u8 length { 1 };
+		CL::Array<u8, groove_steps> ticks { 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+			6, 6, 6, 6 };
+	};
+
+	CL::Array<Groove, groove_count> grooves { };
+
+	int groove_ticks(unsigned slot, u64 row) const
+	{
+		auto const &g { grooves[slot] };
+		return g.ticks[row % g.length];
+	}
 };
 
 struct AppData {

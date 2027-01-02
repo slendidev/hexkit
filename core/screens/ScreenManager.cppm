@@ -263,7 +263,10 @@ public:
 			smath::Vec2 const size { i == 6 ? 5.f : 6.f, 14 };
 			if (selected)
 				renderer.draw_rectangle(accent, pos, size);
-			renderer.draw_rectangle_outline(key_color, pos, size);
+			renderer.draw_rectangle_outline(
+			    data.project.scale_contains(white_notes[i]) ? key_color
+			                                                : muted_foreground,
+			    pos, size);
 		}
 
 		for (int i { }; i < 5; ++i) {
@@ -274,7 +277,10 @@ public:
 			};
 			renderer.draw_rectangle(
 			    selected ? accent : background, pos, { 4, 8 });
-			renderer.draw_rectangle_outline(key_color, pos, { 4, 8 });
+			renderer.draw_rectangle_outline(
+			    data.project.scale_contains(black_notes[i]) ? key_color
+			                                                : muted_foreground,
+			    pos, { 4, 8 });
 		}
 
 		draw_meter(

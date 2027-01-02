@@ -691,11 +691,39 @@ export struct PhraseScreen final : Screen {
 				    [&](u8 value) {
 					    switch (column) {
 					    case 0:
+						    if (ctx.data.project.scale_lock) {
+							    int direction {
+								    step.note <= 127 && value < step.note ? -1
+								                                          : 1
+							    };
+							    int n { value };
+							    while (n >= 12 && n <= 127
+							        && !ctx.data.project.scale_contains(n))
+								    n += direction;
+
+							    if (n < 12 || n > 127) {
+								    if (step.note <= 127) {
+									    m_editor.value = m_editor.last[0]
+									        = step.note;
+									    break;
+								    }
+
+								    n = value;
+								    while (!ctx.data.project.scale_contains(n))
+									    --n;
+							    }
+
+							    value = static_cast<u8>(n);
+							    m_editor.value = m_editor.last[0] = value;
+						    }
+
 						    step.note = value;
 						    if (step.velocity == empty_value)
 							    step.velocity = m_editor.last[1];
+
 						    if (step.instrument.value == empty_value)
 							    step.instrument = ctx.data.focused_instrument;
+
 						    if (*ctx.config.get_value("core/note_preview")
 						            ->value.get<bool>())
 							    ctx.data.note_preview = AppData::NotePreview {

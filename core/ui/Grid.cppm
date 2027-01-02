@@ -365,6 +365,9 @@ inline constexpr EffectInfo effect_info[] {
 	{ effect_ratchet, "RAT", "Ratchet",
 	    "Retriggers the note multiple times within a row.",
 	    "01-FF: triggers per row (00 = 1)", true, false },
+	{ effect_groove, "GRV", "Groove",
+	    "Switches the global groove starting on the next row.",
+	    "00-0F: groove slot", true, false },
 };
 
 inline auto effect_status(
@@ -395,6 +398,10 @@ inline auto effect_status(
 	case effect_probability:
 		return CL::format(
 		    "Trigger chance: {}%", v == 255 ? 100 : v * 100 / 256);
+	case effect_groove:
+		return v < ProjectData::groove_count
+		    ? CL::format("Groove: {:02X}", v)
+		    : CL::String { "Invalid groove slot" };
 	case effect_ratchet:
 		return CL::format("Ratchet: {} triggers/row", CL::Math::max(1, v));
 	default:

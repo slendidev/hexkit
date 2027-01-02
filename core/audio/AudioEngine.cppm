@@ -90,7 +90,6 @@ public:
 		usize max_notes { };
 		if (m_playing) {
 			auto remaining { m_frames_to_tick };
-			auto tick_number { m_tick };
 			double const tick_frames {
 				buffer.sample_rate * 60.0 / (m_prepared_tempo * ticks_per_beat),
 			};
@@ -99,9 +98,9 @@ public:
 			// count.
 			for (usize i { }; i < buffer.samples.size() / 2; ++i) {
 				if (remaining <= 0) {
-					if (tick_number % ticks_per_row == 0)
-						++max_notes;
-					++tick_number;
+					// A GRV command may switch to one-tick rows during this
+					// buffer.
+					++max_notes;
 					remaining += tick_frames;
 				}
 				remaining -= 1;
@@ -146,6 +145,10 @@ public:
 		if (m_playing) {
 			m_mode = request.mode;
 			m_tick = 0;
+			m_row_tick = 0;
+			m_groove_row = 0;
+			m_groove_slot = 0;
+			m_pending_groove = -1;
 			m_frames_to_tick = 0;
 			initialize_tracks(data, request);
 			m_playing = false;
@@ -269,7 +272,7 @@ public:
 
 		for (usize i { 0 }; i < frames; ++i) {
 			if (m_playing && m_frames_to_tick <= 0) {
-				if (m_offline && m_tick % ticks_per_row == 0) {
+				if (m_offline && m_row_tick == 0) {
 					bool active { false };
 
 					for (auto const &track : m_tracks.iter())
@@ -653,7 +656,7 @@ private:
 			return;
 
 		double const dt { tempo * ticks_per_beat / (60.0 * rate) };
-		state.row_phase += dt / ticks_per_row;
+		state.row_phase += dt / m_current_row_ticks;
 		if (state.ratchet > 1 && state.row_phase < 1.0) {
 			int const index { int(state.row_phase * state.ratchet) };
 			if (index > state.ratchet_index) {
@@ -847,7 +850,10 @@ private:
 	void tick(AppData &data, u32 rate)
 	{
 		bool triggered[ProjectData::tracks] { };
-		if (m_tick % ticks_per_row == 0) {
+		if (m_row_tick == 0) {
+			m_current_row_ticks
+			    = data.project.groove_ticks(m_groove_slot, m_groove_row);
+
 			for (int track { 0 }; track < ProjectData::tracks; ++track) {
 				auto &state { m_tracks[track] };
 				auto &head { data.playheads[track] };
@@ -941,6 +947,9 @@ private:
 						play_note &= fx.parameter == 255
 						    || (state.random >> 24) < fx.parameter;
 					}
+					if (fx.id == effect_groove
+					    && fx.parameter < ProjectData::groove_count)
+						m_pending_groove = fx.parameter;
 					if (fx.id == effect_vibrato)
 						state.vibrato = fx.parameter;
 					if (fx.id == effect_ratchet)
@@ -964,7 +973,7 @@ private:
 						if (effect.id == effect_pitch_down)
 							delta = -delta;
 						start_slide(state, state.pitch,
-						    int(state.pitch + .5) + delta, ticks_per_row);
+						    int(state.pitch + .5) + delta, m_current_row_ticks);
 						m_tables[track].base_note = state.slide_target;
 					} else
 						apply_parameter_effect(voice, effect);
@@ -1007,6 +1016,15 @@ private:
 
 		refresh_table_playheads(data);
 		++m_tick;
+		if (++m_row_tick >= m_current_row_ticks) {
+			m_row_tick = 0;
+			if (m_pending_groove >= 0) {
+				m_groove_slot = static_cast<unsigned>(m_pending_groove);
+				m_pending_groove = -1;
+				m_groove_row = 0;
+			} else
+				++m_groove_row;
+		}
 	}
 
 	static auto octave_table_row(int note) -> int
@@ -1224,7 +1242,10 @@ private:
 	bool m_playing { };
 	bool m_offline { };
 	int m_last_song_row { };
-	u64 m_tick { };
+	u64 m_tick { }, m_groove_row { };
+	unsigned m_groove_slot { };
+	int m_pending_groove { -1 };
+	int m_row_tick { }, m_current_row_ticks { 6 };
 	double m_frames_to_tick { };
 	PlaybackMode m_mode { PlaybackMode::Song };
 	CL::Array<TrackState, ProjectData::tracks> m_tracks { };

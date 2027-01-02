@@ -236,6 +236,7 @@ private:
 		auto &table { m_screens.add_screen<TableScreen>() };
 		auto &settings { m_screens.add_screen<SettingsScreen>() };
 		auto &project { m_screens.add_screen<ProjectScreen>() };
+		auto &groove { m_screens.add_screen<GrooveScreen>() };
 		auto &mods { m_screens.add_screen<InstrumentModsScreen>() };
 		auto &pool { m_screens.add_screen<InstrumentPoolScreen>() };
 		auto &mixer { m_screens.add_screen<MixerScreen>() };
@@ -255,10 +256,10 @@ private:
 
 		m_screens.add_transition(song, Direction::Up, project);
 		m_screens.add_transition(chain, Direction::Up, project);
-		m_screens.add_transition(phrase, Direction::Up, project);
+		m_screens.add_transition(phrase, Direction::Up, groove);
 		m_screens.add_return_transition(project, Direction::Down, song);
 		m_screens.add_return_transition(project, Direction::Down, chain);
-		m_screens.add_return_transition(project, Direction::Down, phrase);
+		m_screens.add_return_transition(groove, Direction::Down, phrase);
 		m_screens.add_transition(project, Direction::Up, settings);
 		m_screens.add_return_transition(settings, Direction::Down, project);
 		m_screens.add_transition(instrument, Direction::Up, mods,

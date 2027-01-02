@@ -217,10 +217,8 @@ export struct ProjectScreen final : Screen {
 	{
 		auto &data { ctx.data };
 		auto const &input { ctx.input };
-		cursor.update(input, 7, 1);
+		cursor.update(input, 10, 1);
 		auto tempo { data.project.project_config.get_value("tempo") };
-		if (cursor.row != 0)
-			cursor.column = 0;
 		if (data.text_keyboard_completed) {
 			if (data.text_keyboard_accepted)
 				data.project.project_name
@@ -255,18 +253,41 @@ export struct ProjectScreen final : Screen {
 				data.project.transpose = static_cast<i8>(CL::Math::clamp(
 				    int(data.project.transpose) + delta, -48, 48));
 			}
-		} else if (cursor.row == 3 && input.pressed(&InputState::enter)
+		} else if (cursor.row >= 3 && cursor.row <= 5) {
+			auto &project { data.project };
+			if (cursor.row == 3) {
+				if (input.pressed(&InputState::enter)
+				    && !input.held(&InputState::mod))
+					project.scale_lock = !project.scale_lock;
+			} else if (input.held(&InputState::enter)) {
+				auto &v { cursor.row == 4 ? project.scale_root
+					                      : project.scale_type };
+				int const low { 0 };
+				int const high {
+					cursor.row == 4 ? 11 : ProjectData::scale_count - 1
+				};
+				int const delta { int(input.repeated(&InputState::up))
+					+ int(input.repeated(&InputState::right))
+					- int(input.repeated(&InputState::down))
+					- int(input.repeated(&InputState::left)) };
+				if (GridEditor::reset_pressed(input))
+					v = low;
+				else
+					v = static_cast<u8>(
+					    CL::Math::clamp(int(v) + delta, low, high));
+			}
+		} else if (cursor.row == 6 && input.pressed(&InputState::enter)
 		    && !input.held(&InputState::mod)) {
 			data.project_action = AppData::ProjectAction::New;
 			data.project_message = "";
-		} else if (cursor.row >= 4 && cursor.row <= 6
+		} else if (cursor.row >= 7 && cursor.row <= 9
 		    && input.pressed(&InputState::enter)
 		    && !input.held(&InputState::mod)) {
 			data.file_picker_extension = ".prj";
-			if (cursor.row == 4) {
+			if (cursor.row == 7) {
 				data.project_action = AppData::ProjectAction::Load;
 				data.file_picker_title = "Load project";
-			} else if (cursor.row == 5) {
+			} else if (cursor.row == 8) {
 				data.project_action = AppData::ProjectAction::Save;
 				data.file_picker_title = "Save project in";
 			} else {
@@ -284,14 +305,17 @@ export struct ProjectScreen final : Screen {
 			"Name",
 			"Tempo",
 			"Transpose",
+			"Scale lock",
+			"Root note",
+			"Scale",
 			"New project",
 			"Load project",
 			"Save project",
 			"Render WAV",
 		};
-		constexpr float rows[] { 40, 52, 64, 88, 100, 112, 136 };
+		constexpr float rows[] { 40, 52, 64, 76, 88, 100, 124, 136, 148, 160 };
 
-		for (int i { 0 }; i < 7; ++i)
+		for (int i { 0 }; i < 10; ++i)
 			draw_text(ctx, labels[i], { 16, rows[i] },
 			    cursor.row == i ? ctx.palette.accent : ctx.palette.foreground);
 		for (int i { 0 }; i < 12; ++i) {
@@ -314,8 +338,91 @@ export struct ProjectScreen final : Screen {
 		if (cursor.row == 2)
 			data.status_hint = CL::format(
 			    "Transpose: {} semitones", int(data.project.transpose));
-		if (cursor.row >= 3)
+		auto &project { data.project };
+		constexpr CL::StringView roots[] { "C", "C#", "D", "D#", "E", "F", "F#",
+			"G", "G#", "A", "A#", "B" };
+		auto draw_setting = [&](int row, CL::StringView value) {
+			GridCell { ctx,
+				{ 304.f - ctx.renderer.measure_string(value).x(), rows[row] },
+				cursor.row == row }
+			    .text(value);
+		};
+		draw_setting(3, project.scale_lock ? "ON" : "OFF");
+		draw_setting(4, roots[project.scale_root]);
+		draw_setting(5, ProjectData::scale_names[project.scale_type]);
+		if (cursor.row >= 6)
 			data.status_hint = data.project_message;
+	}
+};
+
+export struct GrooveScreen final : Screen {
+	Cursor cursor;
+	int slot { };
+	auto name() const -> CL::StringView override { return "Groove"; }
+	auto identifier() const -> CL::Option<u8> override
+	{
+		return static_cast<u8>(slot);
+	}
+	auto shorthand() const -> char override { return 'G'; }
+
+	void tick(ScreenContext &ctx) override
+	{
+		auto const &input { ctx.input };
+		cursor.update(input, ProjectData::groove_steps + 1, 1);
+		int const delta {
+			int(input.repeated(&InputState::up))
+			    - int(input.repeated(&InputState::down))
+			    + 4
+			        * (int(input.repeated(&InputState::right))
+			            - int(input.repeated(&InputState::left))),
+		};
+
+		if (input.held(&InputState::enter) && cursor.row == 0)
+			slot = CL::Math::clamp(
+			    slot + delta, 0, ProjectData::groove_count - 1);
+
+		auto &g { ctx.data.project.grooves[slot] };
+		if (cursor.row >= 1) {
+			int const i { cursor.row - 1 };
+			if (GridEditor::reset_pressed(input)) {
+				if (i == 0) {
+					g.ticks[0] = 6;
+					g.length = 1;
+				} else if (i < g.length) {
+					g.length = static_cast<u8>(i);
+					for (int j { i }; j < ProjectData::groove_steps; ++j)
+						g.ticks[j] = 6;
+				}
+			} else if (input.held(&InputState::enter) && delta) {
+				g.ticks[i] = static_cast<u8>(
+				    CL::Math::clamp(int(g.ticks[i]) + delta, 1, 24));
+				if (i >= g.length)
+					g.length = static_cast<u8>(i + 1);
+			}
+		}
+		if (cursor.row == 0) {
+			ctx.draw_cursor(
+			    { 24.f + ctx.renderer.measure_string(name()).x(), 16.f },
+			    ctx.renderer.measure_string("00"));
+			ctx.data.status_hint = CL::format("Groove {:02X}", slot);
+		}
+
+		for (int i { }; i < ProjectData::groove_steps; ++i) {
+			float const y { 32.f + 10.f * i };
+			auto label { CL::format("{:X}", i) };
+			draw_text(ctx, label.view(), { 16, y }, ctx.palette.muted);
+			GridCell { ctx, { 40, y }, cursor.row == i + 1 }.byte(i < g.length
+			        ? CL::Option<u8> { g.ticks[i] }
+			        : CL::Option<u8> { });
+		}
+
+		if (cursor.row >= 1) {
+			int const i { cursor.row - 1 };
+
+			if (i < g.length)
+				ctx.data.status_hint
+				    = CL::format("Step {:X}: {} ticks", i, int(g.ticks[i]));
+		}
 	}
 };
 
@@ -350,6 +457,7 @@ export struct MixerScreen final : Screen {
 				    : row == 9 ? project.master_dj_filter
 				               : selected.*controls[row],
 			};
+
 			editor.update(
 			    ctx.input, cursor.column, CL::Option<u8> { value },
 			    [&](u8 v) { value = v; },
@@ -358,6 +466,7 @@ export struct MixerScreen final : Screen {
 				        : row == 9   ? 128
 				                     : Channel { }.*controls[row];
 			    });
+
 			ctx.data.status_hint = hint(row, value);
 		} else {
 			auto &flag { row == 6 ? selected.mute : selected.solo };
@@ -371,6 +480,7 @@ export struct MixerScreen final : Screen {
 		for (int r { }; r < 8; ++r)
 			draw_text(ctx, labels[r], { 16, 124.f + r * 12.f },
 			    ctx.palette.foreground);
+
 		for (int col { }; col < ProjectData::tracks; ++col) {
 			float const x { 48.f + 32.f * col };
 			auto const &channel { project.mixer[col] };
@@ -435,6 +545,7 @@ export struct MixerScreen final : Screen {
 			"Delay",
 			"Reverb",
 		};
+
 		return CL::format("{}: {}%",
 		    row == 8 ? CL::StringView("Master") : names[row],
 		    value * 100 / 255);

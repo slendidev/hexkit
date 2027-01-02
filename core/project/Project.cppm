@@ -10,7 +10,7 @@ export namespace HexKit {
 namespace ProjectIO {
 
 inline constexpr char magic[] { 'H', 'K', 'P', 'R' };
-inline constexpr u8 current_version { 2 };
+inline constexpr u8 current_version { 4 };
 
 struct Writer {
 	CL::ArrayList<char> &bytes;
@@ -295,6 +295,40 @@ auto transfer(IO &io, ProjectData &data, CL::PathView directory,
 	if (!io.reading || io.version >= 2)
 		io.byte(data.master_dj_filter);
 
+	if (!io.reading || io.version >= 3) {
+		io.byte(data.scale_lock);
+		io.byte(data.scale_root);
+		io.byte(data.scale_type);
+
+		if (data.scale_lock > 1 || data.scale_root > 11
+		    || data.scale_type >= ProjectData::scale_count)
+			return false;
+
+		if (io.reading && io.version == 3) {
+			auto &g { data.grooves[0] };
+			io.byte(g.length);
+			if (g.length < 1 || g.length > 8)
+				return false;
+
+			for (int i { }; i < 8; ++i) {
+				io.byte(g.ticks[i]);
+				if (g.ticks[i] < 1 || g.ticks[i] > 24)
+					return false;
+			}
+		} else {
+			for (auto &g : data.grooves.iter()) {
+				io.byte(g.length);
+				if (g.length < 1 || g.length > ProjectData::groove_steps)
+					return false;
+
+				for (auto &ticks : g.ticks.iter()) {
+					io.byte(ticks);
+					if (ticks < 1 || ticks > 24)
+						return false;
+				}
+			}
+		}
+	}
 	return io.ok;
 }
 
